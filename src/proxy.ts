@@ -15,6 +15,8 @@
  *      explicitly enabled.
  *
  * 3) CMS cookie-presence routing & preview pass-through:
+ *    - `/dashboard/cms/**` follows the admin-route block; production opens it
+ *      alone with `CMS_DASHBOARD_ENABLED=1`.
  *    - Redirect `/dashboard/cms/**` (except `/dashboard/cms/login`) to
  *      `/dashboard/cms/login` when neither `cms_at` nor `cms_rt` cookie is
  *      present.
@@ -231,6 +233,23 @@ function shouldDisableAdminRoutes(): boolean {
 }
 
 /**
+ * Whether `/dashboard/cms/**` is reachable. It follows the admin-route switch,
+ * and production can open the CMS alone with `CMS_DASHBOARD_ENABLED=1`, so
+ * the CMS goes live by an explicit env change rather than by merging code.
+ */
+function isCmsDashboardEnabled(): boolean {
+  if (!shouldDisableAdminRoutes()) return true;
+  return process.env.CMS_DASHBOARD_ENABLED === '1';
+}
+
+function redirectToComingSoon(req: NextRequest) {
+  const url = cloneUrl(req.nextUrl);
+  url.pathname = '/coming-soon';
+  url.search = '';
+  return NextResponse.redirect(url);
+}
+
+/**
  * Checks and returns a redirect NextResponse if the pathname matches admin-block rules.
  * Returns null if allowed.
  */
@@ -288,9 +307,12 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
-  // CMS cookie presence check: cheap UX redirect only (middleware is not a security boundary;
-  // real session/token verification happens in the CMS layout and route handlers).
+  // CMS: closed until CMS_DASHBOARD_ENABLED=1 in production. When open, the
+  // cookie presence check is a cheap UX redirect only (middleware is not a
+  // security boundary; `requireEditorSession()` in the editor layout/pages and
+  // `requireSession()` in `/api/cms/*` verify the session with Directus).
   if (isCmsPath(pathname)) {
+    if (!isCmsDashboardEnabled()) return redirectToComingSoon(req);
     if (!isCmsLoginPath(pathname) && !hasCmsSessionCookie(req)) {
       const loginUrl = cloneUrl(req.nextUrl);
       loginUrl.pathname = CMS_LOGIN_PATH;

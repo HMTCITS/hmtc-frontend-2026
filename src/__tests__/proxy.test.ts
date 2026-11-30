@@ -95,6 +95,44 @@ describe('proxy middleware', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('/dashboard/cms di production tanpa CMS_DASHBOARD_ENABLED → /coming-soon', async () => {
+    (process.env as Record<string, string>).NODE_ENV = 'production';
+    delete process.env.DISABLE_ADMIN_ROUTES;
+    delete process.env.CMS_DASHBOARD_ENABLED;
+
+    for (const path of ['/dashboard/cms', '/dashboard/cms/login']) {
+      const res = await proxy(
+        makeRequest(path, { cookies: { cms_at: 'token' } }),
+      );
+      expect(res.status).toBe(307);
+      expect(new URL(res.headers.get('location')!).pathname).toBe(
+        '/coming-soon',
+      );
+    }
+  });
+
+  it('/dashboard/cms di production dengan CMS_DASHBOARD_ENABLED=1 → cek cookie berlaku', async () => {
+    (process.env as Record<string, string>).NODE_ENV = 'production';
+    delete process.env.DISABLE_ADMIN_ROUTES;
+    process.env.CMS_DASHBOARD_ENABLED = '1';
+
+    const withCookie = await proxy(
+      makeRequest('/dashboard/cms', { cookies: { cms_at: 'token' } }),
+    );
+    expect(isNextResponsePassThrough(withCookie)).toBe(true);
+
+    const withoutCookie = await proxy(makeRequest('/dashboard/cms'));
+    expect(new URL(withoutCookie.headers.get('location')!).pathname).toBe(
+      '/dashboard/cms/login',
+    );
+
+    // The rest of /dashboard stays blocked.
+    const other = await proxy(makeRequest('/dashboard/lain'));
+    expect(new URL(other.headers.get('location')!).pathname).toBe(
+      '/coming-soon',
+    );
+  });
+
   it('/dashboard/lain di production → tetap diarahkan ke /coming-soon', async () => {
     (process.env as Record<string, string>).NODE_ENV = 'production';
     delete process.env.DISABLE_ADMIN_ROUTES;
