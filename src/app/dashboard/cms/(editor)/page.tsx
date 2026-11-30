@@ -3,11 +3,15 @@ import { Suspense } from 'react';
 import Typography from '@/components/Typography';
 import { Button } from '@/components/ui/button';
 
-import { CmsLoading } from './_components/cms-states';
-import { PagesList } from './_components/pages-list';
+import { CmsLoading } from '../_components/cms-states';
+import { PagesList } from '../_components/pages-list';
+import { requireEditorSession } from '../_lib/editor-session';
 
 /** "Posts & Pages" screen: the page list comes from `GET /api/cms/pages`. */
-export default function CmsPostsAndPagesPage() {
+export default async function CmsPostsAndPagesPage() {
+  // The layout redirect alone does not stop this page from rendering.
+  if (!(await requireEditorSession())) return null;
+
   return (
     <div className='space-y-8'>
       <header className='space-y-2'>
