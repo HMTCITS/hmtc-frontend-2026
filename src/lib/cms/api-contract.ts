@@ -318,14 +318,19 @@ export const cmsEndpoints = {
   revalidate: {
     method: 'POST',
     path: '/api/cms/revalidate',
-    body: z.object({
-      collection: z.enum([
-        'cms_pages',
-        'cms_page_redirects',
-        'cms_site_settings',
-      ]),
-      keys: z.array(z.union([uuid, z.number().int()])).max(100),
-    }),
+    // `.strict()`: a body that tries to name tags is rejected (422), not
+    // silently stripped, so a misconfigured Flow shows up in its logs.
+    body: z
+      .object({
+        collection: z.enum([
+          'cms_pages',
+          'cms_page_redirects',
+          'cms_site_settings',
+        ]),
+        keys: z.array(z.union([uuid, z.number().int()])).max(100),
+      })
+      .strict(),
+    /** Number of cache tags expired. */
     response: z.object({ revalidated: z.number().int().nonnegative() }),
     status: 200,
     auth: 'hmac',

@@ -179,7 +179,7 @@ Consequence: **the sandbox pages are not a live visual reference.** Verify compo
 
 **The CSP deliberately excludes `directus.hmtc-its.com` from `connect-src`.** Do not add it. This is what makes "the browser never talks to Directus" a policy rather than a convention — CMS reads go through Server Components and CMS writes through `/api/cms/*` (§13). Note the asymmetry: `img-src` allows `https:`, so Directus **asset URLs** are expected to render, while Directus **API calls** from the browser are not.
 
-`/dashboard/cms/**` inherits the `/dashboard/**` production block above. Replacing that pathname gate with real session verification is Phase 1 work (§13).
+`/dashboard/cms/**` stays behind the `/dashboard/**` production block above unless `CMS_DASHBOARD_ENABLED=1`. When open, `src/proxy.ts` only redirects requests without a `cms_at`/`cms_rt` cookie to `/dashboard/cms/login?next=…`; the real check is `requireEditorSession()` in the editor layout and pages, and `requireSession()` in every `/api/cms/*` route. `/preview/**` passes through the proxy untouched — the preview page validates its bearer token itself.
 
 ---
 
