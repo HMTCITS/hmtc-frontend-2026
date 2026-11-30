@@ -16,9 +16,11 @@
  */
 import 'server-only';
 
+import { revalidateTag } from 'next/cache';
 import { z, ZodError } from 'zod';
 
 import type { CmsRequestBody } from '@/lib/cms/api-contract';
+import { cmsTags } from '@/lib/cms/cache-tags';
 import type {
   PageDetail,
   PageSummary,
@@ -43,7 +45,10 @@ import {
 } from '@/lib/directus/authz';
 import {
   BLOCK_LIMITS,
+  BLOCKS_SCHEMA_VERSION,
   createBlock,
+  type InvalidBlock,
+  type PageBlocks,
   parseBlocksForRead,
   parseBlocksForWrite,
 } from '@/lib/directus/blocks';
@@ -355,6 +360,20 @@ export async function getPageDetail(
   session: CmsSession,
   id: string,
 ): Promise<PageDetail> {
+  return (await readPage(session, id)).page;
+}
+
+/** Public route identity of a page, for cache tags. */
+type PageRoute = {
+  departmentSlug: string;
+  prokerSlug: string;
+  editionYear: number;
+};
+
+async function readPage(
+  session: CmsSession,
+  id: string,
+): Promise<{ page: PageDetail; route: PageRoute }> {
   let pageRaw: unknown;
   try {
     pageRaw = await directusAsUser<unknown>(
@@ -402,7 +421,7 @@ export async function getPageDetail(
   const summary = toSummary(row);
   const { blocks, invalid } = parseBlocksForRead(row.blocks ?? []);
 
-  return {
+  const page: PageDetail = {
     ...summary,
     blocks,
     invalidBlocks: invalid,
@@ -421,6 +440,14 @@ export async function getPageDetail(
       isLive: summary.isLive,
       lastSubmission,
     }),
+  };
+  return {
+    page,
+    route: {
+      departmentSlug: row.department.slug,
+      prokerSlug: row.proker.slug,
+      editionYear: row.edition_year,
+    },
   };
 }
 
@@ -627,6 +654,38 @@ function assertFresh(page: PageDetail, expectedUpdatedAt: string): void {
 }
 
 /**
+ * Directus filter that matches the row only while it is still the version the
+ * client saw. `updatedAt` is `date_updated ?? date_created`, so a page that
+ * was never edited is matched on `date_created`.
+ *
+ * Postgres keeps microseconds but `updatedAt` carries milliseconds, so the
+ * timestamp is matched within its millisecond rather than with `_eq`.
+ */
+function unchangedSinceFilter(
+  id: string,
+  expectedUpdatedAt: string,
+): Record<string, unknown> {
+  const from = new Date(expectedUpdatedAt);
+  const within = {
+    _gte: from.toISOString(),
+    _lt: new Date(from.getTime() + 1).toISOString(),
+  };
+  return {
+    _and: [
+      { id: { _eq: id } },
+      {
+        _or: [
+          { date_updated: within },
+          {
+            _and: [{ date_updated: { _null: true } }, { date_created: within }],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * PATCH the working-copy status with the user's token.
  *
  * The Directus update policies (migration 004) pin the allowed *from* statuses,
@@ -662,7 +721,7 @@ async function patchStatus(
 async function createReviewEvent(
   session: CmsSession,
   pageId: string,
-  action: 'submitted' | 'changes_requested',
+  action: 'submitted' | 'changes_requested' | 'approved',
   from: PageStatus,
   to: PageStatus,
   comment: string | null,
@@ -726,4 +785,311 @@ export async function requestChangesPage(
     input,
     'changes_requested',
   );
+}
+
+/* ------------------------------------------------------------------ Save */
+
+export type SavePageInput = CmsRequestBody<'savePage'>;
+
+/** Zod issues from `parseBlocksForWrite` → one entry per offending block. */
+function toInvalidBlocks(error: ZodError, blocks: unknown[]): InvalidBlock[] {
+  const byIndex = new Map<number, InvalidBlock>();
+  for (const issue of error.issues) {
+    const [head, ...rest] = issue.path;
+    const index = typeof head === 'number' ? head : -1;
+    if (byIndex.has(index)) continue;
+    const raw = index >= 0 ? blocks[index] : undefined;
+    const type =
+      typeof raw === 'object' &&
+      raw !== null &&
+      typeof (raw as { type?: unknown }).type === 'string'
+        ? (raw as { type: string }).type
+        : null;
+    const where = rest.map(String).join('.');
+    byIndex.set(index, {
+      index,
+      type,
+      reason: where ? `${where}: ${issue.message}` : issue.message,
+    });
+  }
+  return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+}
+
+function validateDraftBlocks(blocks: unknown[]): PageBlocks {
+  try {
+    return parseBlocksForWrite(blocks, 'draft');
+  } catch (error) {
+    if (error instanceof ZodError) {
+      throw new CmsError('invalid_blocks', 'Blok tidak valid.', {
+        invalidBlocks: toInvalidBlocks(error, blocks),
+      });
+    }
+    throw error;
+  }
+}
+
+/* ----------------------------------------------------------------- Publish */
+
+const INVALID_BLOCKS_MESSAGE =
+  'Ada blok yang belum valid. Perbaiki sebelum menerbitkan.';
+const PUBLISH_RACE_MESSAGE =
+  'Halaman ini baru saja diterbitkan oleh orang lain. Muat ulang.';
+
+const revisionNumberRowSchema = z.object({ revision_number: z.number().int() });
+
+/** Blocks valid for publishing, or `invalid_blocks` (422). */
+function blocksForPublish(page: PageDetail) {
+  if (page.invalidBlocks.length > 0) {
+    throw new CmsError('invalid_blocks', INVALID_BLOCKS_MESSAGE, {
+      invalidBlocks: page.invalidBlocks,
+    });
+  }
+  try {
+    return parseBlocksForWrite(page.blocks, 'publish');
+  } catch (error) {
+    if (error instanceof ZodError) {
+      throw new CmsError('invalid_blocks', INVALID_BLOCKS_MESSAGE, {
+        issues: toValidationIssues(error),
+      });
+    }
+    throw error;
+  }
+}
+
+/**
+ * Save the working copy. Only `cms_pages` fields are written — never
+ * `published_revision` — so public output does not change. A `published`
+ * working copy becomes `draft` (`nextStatus('edit')`).
+ *
+ * Throws `stale_write` when `expectedUpdatedAt` no longer matches. The check
+ * is repeated inside the write itself, so two concurrent saves cannot
+ * overwrite each other. Throws `invalid_blocks` when blocks fail draft
+ * validation.
+ */
+export async function savePage(
+  session: CmsSession,
+  id: string,
+  input: SavePageInput,
+): Promise<PageDetail> {
+  const page = await getPageDetail(session, id);
+  assertAuthorized(session.user, 'edit', page);
+  assertFresh(page, input.expectedUpdatedAt);
+
+  const body: Record<string, unknown> = {};
+  if (input.title !== undefined) body.title = input.title;
+  if (input.blocks !== undefined)
+    body.blocks = validateDraftBlocks(input.blocks);
+  if (input.excerpt !== undefined) body.excerpt = input.excerpt;
+  if (input.featuredImageId !== undefined)
+    body.featured_image = input.featuredImageId;
+  if (input.seoTitle !== undefined) body.seo_title = input.seoTitle;
+  if (input.seoDescription !== undefined)
+    body.seo_description = input.seoDescription;
+
+  const to = nextStatus('edit', page.status);
+  if (to !== page.status) body.status = to;
+
+  if (Object.keys(body).length > 0) {
+    // assertFresh above fails fast; this filter makes the check and the write
+    // one operation, so a save that lands between our read and this PATCH is
+    // not overwritten.
+    let raw: unknown;
+    try {
+      raw = await directusAsUser<unknown>(
+        session.accessToken,
+        `/items/cms_pages?${query({ fields: 'id' })}`,
+        {
+          method: 'PATCH',
+          body: {
+            query: {
+              filter: unchangedSinceFilter(id, input.expectedUpdatedAt),
+            },
+            data: body,
+          },
+        },
+      );
+    } catch (error) {
+      // The update policy pins editable statuses: a rejection means the row
+      // left an editable status after our read (same race as patchStatus).
+      if (error instanceof DirectusRequestError && error.code === 'forbidden') {
+        throw new CmsError(
+          'invalid_transition',
+          DENIAL_MESSAGE.invalid_transition,
+        );
+      }
+      throw error;
+    }
+    const updated = parseRow(
+      listSchema(z.object({ id: z.uuid() })),
+      raw,
+      'cms_pages save',
+    ).data;
+    if (updated.length === 0) {
+      throw new CmsError('stale_write', STALE_WRITE_MESSAGE);
+    }
+  }
+  return getPageDetail(session, id);
+}
+
+async function nextRevisionNumber(
+  session: CmsSession,
+  pageId: string,
+): Promise<number> {
+  const raw = await directusAsUser<unknown>(
+    session.accessToken,
+    `/items/cms_page_revisions?${query({
+      fields: 'revision_number',
+      filter: { page: { _eq: pageId } },
+      sort: '-revision_number',
+      limit: '1',
+    })}`,
+  );
+  const [latest] = parseRow(
+    listSchema(revisionNumberRowSchema),
+    raw,
+    'cms_page_revisions latest',
+  ).data;
+  return (latest?.revision_number ?? 0) + 1;
+}
+
+/** Immutable snapshot of the working copy. Harmless if a later step fails. */
+async function insertRevision(
+  session: CmsSession,
+  page: PageDetail,
+  blocks: ReturnType<typeof parseBlocksForWrite>,
+  changeNote: string | null,
+): Promise<string> {
+  const revisionNumber = await nextRevisionNumber(session, page.id);
+  let raw: unknown;
+  try {
+    raw = await directusAsUser<unknown>(
+      session.accessToken,
+      `/items/cms_page_revisions?${query({ fields: 'id' })}`,
+      {
+        method: 'POST',
+        body: {
+          page: page.id,
+          revision_number: revisionNumber,
+          title: page.title,
+          blocks,
+          blocks_schema_version: BLOCKS_SCHEMA_VERSION,
+          excerpt: page.excerpt,
+          featured_image: page.featuredImageId,
+          seo_title: page.seoTitle,
+          seo_description: page.seoDescription,
+          change_note: changeNote,
+        },
+      },
+    );
+  } catch (error) {
+    // (page, revision_number) is unique: a concurrent publish took this number.
+    if (error instanceof DirectusRequestError && error.code === 'duplicate') {
+      throw new CmsError('stale_write', PUBLISH_RACE_MESSAGE);
+    }
+    throw error;
+  }
+  return parseRow(
+    itemSchema(z.object({ id: z.uuid() })),
+    raw,
+    'cms_page_revisions create',
+  ).data.id;
+}
+
+/**
+ * The one write that makes the revision public. Every published field goes in
+ * a single PATCH, so the old revision stays live until it succeeds.
+ */
+async function pointAtRevision(
+  session: CmsSession,
+  pageId: string,
+  revisionId: string,
+): Promise<void> {
+  try {
+    await directusAsUser(
+      session.accessToken,
+      `/items/cms_pages/${encodeURIComponent(pageId)}`,
+      {
+        method: 'PATCH',
+        body: {
+          published_revision: revisionId,
+          status: 'published',
+          published_at: new Date().toISOString(),
+          published_by: session.user.id,
+        },
+      },
+    );
+  } catch (error) {
+    if (error instanceof DirectusRequestError && error.code === 'forbidden') {
+      throw new CmsError(
+        'invalid_transition',
+        DENIAL_MESSAGE.invalid_transition,
+      );
+    }
+    throw error;
+  }
+}
+
+function revalidatePublished(pageId: string, route: PageRoute): void {
+  const tags = [
+    cmsTags.page(route.departmentSlug, route.prokerSlug, route.editionYear),
+    cmsTags.pageId(pageId),
+    cmsTags.routes,
+  ];
+  // Route Handlers cannot use `updateTag`; `expire: 0` drops the entry now.
+  for (const tag of tags) revalidateTag(tag, { expire: 0 });
+}
+
+/**
+ * `in_review → published`, publisher only, never the last submitter (admins
+ * included). Runs in an order that keeps a failure safe:
+ *
+ * 1. authorize (self-approval) and check `expectedUpdatedAt`;
+ * 2. re-validate blocks in publish mode, or 422;
+ * 3. insert the revision snapshot;
+ * 4. one PATCH of `published_revision`, `status`, `published_at`, `published_by`;
+ * 5. write the `approved` event;
+ * 6. revalidate the page's tags.
+ *
+ * Nothing public changes before step 4. Once it succeeds the page is live:
+ * the cache is revalidated and the request succeeds even if the event write
+ * fails. That failure is only logged, because a 5xx would make the publisher
+ * retry and get `invalid_transition` for a page that is already published.
+ */
+export async function publishPage(
+  session: CmsSession,
+  id: string,
+  input: CmsRequestBody<'publishPage'>,
+): Promise<PageDetail> {
+  const { page, route } = await readPage(session, id);
+  assertAuthorized(session.user, 'publish', page);
+  assertFresh(page, input.expectedUpdatedAt);
+
+  const blocks = blocksForPublish(page);
+  const revisionId = await insertRevision(
+    session,
+    page,
+    blocks,
+    input.changeNote || null,
+  );
+  await pointAtRevision(session, id, revisionId);
+
+  try {
+    await createReviewEvent(
+      session,
+      id,
+      'approved',
+      page.status,
+      'published',
+      input.changeNote || null,
+    );
+  } catch (error) {
+    logError(LOG_SCOPE, 'page published but the approved event failed', {
+      pageId: id,
+      revisionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  revalidatePublished(id, route);
+
+  return getPageDetail(session, id);
 }
