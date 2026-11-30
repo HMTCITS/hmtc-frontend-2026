@@ -122,6 +122,14 @@ The first request renders the page and caches it under its tags. Later requests 
 
 **Webhook.** A Directus Flow ("Event Hook, action, on `cms_pages`/`cms_page_redirects`/`cms_site_settings` update") POSTs `{collection, keys}` to `/api/cms/revalidate` on **every** deployed environment. The request carries an HMAC of the body using `CMS_REVALIDATE_SECRET`. This covers Studio edits and the shared Directus: a publish from either environment clears the cache on both frontends. The handler resolves IDs to tags itself and never accepts raw tag names from the request.
 
+Implemented in `src/app/api/cms/revalidate/route.ts` (contract: `cmsEndpoints.revalidate`). Notes for whoever configures the Directus side:
+
+- **Body shape.** Directus action events do not all expose the same field: `items.create` carries a single `key`, while `items.update` and `items.delete` carry `keys`. The sender must normalise to `{ "collection": <name>, "keys": [...] }` (`keys: [key]` for create). Any other property — including `tags` — is rejected with `422`. Keys are UUIDs or integers, at most 100 per call.
+- **Signature.** `X-CMS-Signature` is the lowercase hex HMAC-SHA256 of the exact body bytes sent (a `sha256=` prefix is accepted). Serialise once and sign that string; re-serialising after signing breaks verification.
+- **Responses.** `200 { revalidated: <tag count> }`, `401 unauthenticated` (bad or missing signature), `422 validation_failed`, `500 internal` (secret not configured). Errors use `CmsErrorBody`.
+- **Tags.** `cms_pages` → `cms:page-id:<id>` per key plus `cms:routes`; the public identity read in `getPublishedPage` also carries `cms:routes`, so a Studio change to `published_revision` reaches it. `cms_page_redirects` → `cms:redirects`. `cms_site_settings` → `cms:settings`.
+- **Open:** Directus 11 "Run Script" operations run sandboxed without Node's `crypto`, so a plain Flow cannot compute the HMAC. Signing needs a small Directus hook extension (or an equivalent sender); this is tracked separately from the endpoint.
+
 **Media.** Add `{ protocol: 'https', hostname: 'directus.hmtc-its.com', pathname: '/assets/**' }` to `next.config.js` `images.remotePatterns`. Q10 says CMS media is public. A block stores the asset UUID, and the renderer builds the URL from `NEXT_PUBLIC_DIRECTUS_ASSET_URL` and passes `serverStaticImg` to `<NextImage>` so it isn't given the `/images/` prefix. `img-src https:` already allows the URL in CSP. Assets are validated as existing `directus_files` on save and publish. `AGENTS.md` §4.4 ("all imagery in `public/`") gets a CMS-media exception.
 
 ## 5. Environment configuration

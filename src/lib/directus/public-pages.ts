@@ -211,7 +211,10 @@ export async function getPublishedPage(
 
   const pageTag = cmsTags.page(departmentSlug, prokerSlug, editionYear);
 
-  // 1. Identity → published_revision. Never `blocks`.
+  // 1. Identity → published_revision. Never `blocks`. Also tagged
+  //    `cmsTags.routes`: the revalidate webhook knows only the page ID, so a
+  //    Studio change to `published_revision` must reach this read through
+  //    the routes tag.
   const pageQuery = buildQuery({
     'filter[department][slug][_eq]': departmentSlug,
     'filter[proker][slug][_eq]': prokerSlug,
@@ -223,7 +226,7 @@ export async function getPublishedPage(
   const pageResponse = parseOrThrow(
     listEnvelope,
     await directusRead<unknown>(`/items/cms_pages?${pageQuery}`, {
-      tags: [pageTag],
+      tags: [pageTag, cmsTags.routes],
     }),
     'cms_pages',
   );

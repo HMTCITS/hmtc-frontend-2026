@@ -1,101 +1,71 @@
 /**
  * HMTC CMS — webhook signature verification and server-side cache tag derivation.
  *
- * Directus Flows sign the raw UTF-8 request body with `CMS_REVALIDATE_SECRET`
- * using HMAC-SHA256 (`x-cms-signature`). Verification operates on the unparsed
- * payload string before `JSON.parse()` to avoid whitespace or key-order drift,
- * and compares 32-byte digests via `crypto.timingSafeEqual`.
+ * Directus signs the raw UTF-8 request body with `CMS_REVALIDATE_SECRET`
+ * using HMAC-SHA256 (`X-CMS-Signature`). Verification runs on the unparsed
+ * body string, so whitespace or key-order drift after signing is rejected,
+ * and compares 32-byte digests with `crypto.timingSafeEqual`.
  *
- * Cache tags are derived strictly on the server from the validated
- * `{ collection, keys }` payload (see `docs/hmtc-cms-integration-plan.md` §4).
- * Strict Zod schemas reject unexpected fields so callers can never pass raw
- * tag names to purge arbitrary cache entries.
+ * Cache tags are derived on the server from the validated `{ collection, keys }`
+ * body (`cmsEndpoints.revalidate`, `docs/hmtc-cms-integration-plan.md` §4).
+ * The request never names a tag.
  */
 
 import 'server-only';
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import { z } from 'zod';
+import type { CmsRequestBody } from '@/lib/cms/api-contract';
+import { cmsTags } from '@/lib/cms/cache-tags';
 
 const HEX_SHA256_REGEX = /^[0-9a-f]{64}$/i;
-const SAFE_KEY_REGEX = /^[a-zA-Z0-9_-]+$/;
 
-const directusKeySchema = z.union([
-  z
-    .number()
-    .int()
-    .positive()
-    .transform((value) => String(value)),
-  z.string().trim().min(1).regex(SAFE_KEY_REGEX, 'Invalid key format'),
-]);
+export type CmsRevalidateBody = CmsRequestBody<'revalidate'>;
 
-export const cmsRevalidatePayloadSchema = z
-  .discriminatedUnion('collection', [
-    z
-      .object({
-        collection: z.literal('cms_pages'),
-        keys: z.array(directusKeySchema).min(1, 'At least one page key is required'),
-      })
-      .strict(),
-    z
-      .object({
-        collection: z.literal('cms_page_redirects'),
-        keys: z.array(directusKeySchema).optional().default([]),
-      })
-      .strict(),
-    z
-      .object({
-        collection: z.literal('cms_site_settings'),
-        keys: z.array(directusKeySchema).optional().default([]),
-      })
-      .strict(),
-  ]);
-
-export type CmsRevalidatePayload = z.infer<typeof cmsRevalidatePayloadSchema>;
-
+/** Hex HMAC-SHA256 of `rawBody`. Used by tests and by whoever signs the call. */
 export function computeCmsSignature(rawBody: string, secret: string): string {
   return createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
 }
 
+/**
+ * `true` when `signatureHeader` is the hex HMAC-SHA256 of `rawBody`.
+ * A `sha256=` prefix is accepted.
+ */
 export function verifyCmsSignature(
   rawBody: string,
   signatureHeader: string | null,
   secret: string,
 ): boolean {
-  if (!secret || !signatureHeader) {
-    return false;
-  }
+  if (!secret || !signatureHeader) return false;
 
   const normalized = signatureHeader.trim().replace(/^sha256=/i, '');
-  if (!HEX_SHA256_REGEX.test(normalized)) {
-    return false;
-  }
+  if (!HEX_SHA256_REGEX.test(normalized)) return false;
 
-  const expectedBuffer = createHmac('sha256', secret).update(rawBody, 'utf8').digest();
-  const receivedBuffer = Buffer.from(normalized, 'hex');
+  const expected = createHmac('sha256', secret)
+    .update(rawBody, 'utf8')
+    .digest();
+  const received = Buffer.from(normalized, 'hex');
 
-  if (expectedBuffer.length !== receivedBuffer.length) {
-    return false;
-  }
-
-  return timingSafeEqual(expectedBuffer, receivedBuffer);
+  if (expected.length !== received.length) return false;
+  return timingSafeEqual(expected, received);
 }
 
-export function deriveTagsFromWebhook(payload: CmsRevalidatePayload): string[] {
-  switch (payload.collection) {
+/**
+ * Tags to expire for a webhook body. Only `cmsTags.*` values are returned.
+ *
+ * `cms_pages` expires the page-ID tag of each key plus `cmsTags.routes`. The
+ * public identity read (`getPublishedPage` step 1) also carries
+ * `cmsTags.routes`, because the webhook knows the page ID, not its route.
+ */
+export function deriveTagsFromWebhook(body: CmsRevalidateBody): string[] {
+  switch (body.collection) {
     case 'cms_pages': {
-      const uniqueKeys = Array.from(new Set(payload.keys));
-      return [
-        ...uniqueKeys.map((key) => `cms:page-id:${key}`),
-        'cms:routes',
-      ];
+      const ids = Array.from(new Set(body.keys.map(String)));
+      return [...ids.map((id) => cmsTags.pageId(id)), cmsTags.routes];
     }
-    case 'cms_page_redirects': {
-      return ['cms:redirects'];
-    }
-    case 'cms_site_settings': {
-      return ['cms:settings'];
-    }
+    case 'cms_page_redirects':
+      return [cmsTags.redirects];
+    case 'cms_site_settings':
+      return [cmsTags.settings];
   }
 }

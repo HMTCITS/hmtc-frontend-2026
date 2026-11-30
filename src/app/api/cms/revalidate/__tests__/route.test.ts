@@ -1,258 +1,237 @@
 /**
  * Unit tests for the CMS revalidation webhook (`POST /api/cms/revalidate`).
  *
- * The DoD requires coverage of valid and invalid `x-cms-signature` headers
- * (raw hex, `sha256=` prefix, missing header, wrong secret, and tampered raw
- * body bytes) alongside server-side tag derivation and rejection of raw tag
- * names (`422`).
- *
- * `jest.mock('server-only', () => ({}))` must run before the imports; Jest's
- * transformer hoists it above them automatically, while `resetCmsEnvForTests()`
- * isolates the cached env parse across test cases.
+ * Covers valid and invalid `X-CMS-Signature` headers (raw hex, `sha256=`
+ * prefix, missing header, wrong secret, tampered body bytes), server-side tag
+ * derivation from `cmsTags`, the contract response `{ revalidated }`, and
+ * rejection of bodies that try to name tags.
  *
  * @jest-environment node
  */
-
 import { revalidateTag } from 'next/cache';
 
 import { POST } from '@/app/api/cms/revalidate/route';
 import { resetCmsEnvForTests } from '@/lib/directus/env';
-import { computeCmsSignature, verifyCmsSignature } from '@/lib/directus/revalidate';
+import {
+  computeCmsSignature,
+  verifyCmsSignature,
+} from '@/lib/directus/revalidate';
 
 jest.mock('server-only', () => ({}));
-
-jest.mock('next/cache', () => ({
-  revalidateTag: jest.fn(),
+jest.mock('next/cache', () => ({ revalidateTag: jest.fn() }));
+jest.mock('../../../../../lib/directus/logger', () => ({
+  logError: jest.fn(),
+  logWarn: jest.fn(),
+  logInfo: jest.fn(),
 }));
 
-const TEST_SECRET = 'test-cms-revalidate-secret-key-2026';
+const SECRET = 'test-cms-revalidate-secret-key-2026';
+const PAGE_A = '00000000-0000-4000-8000-00000000000a';
+const PAGE_B = '00000000-0000-4000-8000-00000000000b';
 
-function buildWebhookRequest(
-  rawBody: string,
-  signature?: string | null,
-): Request {
-  const headers = new Headers({
-    'Content-Type': 'application/json',
-  });
-
-  if (signature !== undefined && signature !== null) {
-    headers.set('x-cms-signature', signature);
-  }
-
-  return new Request('http://localhost:3000/api/cms/revalidate', {
+function webhook(rawBody: string, signature?: string | null): Request {
+  const headers = new Headers({ 'content-type': 'application/json' });
+  if (signature) headers.set('x-cms-signature', signature);
+  return new Request('http://localhost/api/cms/revalidate', {
     method: 'POST',
     headers,
     body: rawBody,
   });
 }
 
-describe('POST /api/cms/revalidate', () => {
-  const mockedRevalidateTag = jest.mocked(revalidateTag);
+function signed(body: unknown): Request {
+  const raw = JSON.stringify(body);
+  return webhook(raw, computeCmsSignature(raw, SECRET));
+}
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    resetCmsEnvForTests();
-    process.env.DIRECTUS_URL = 'http://directus:8055';
-    process.env.DIRECTUS_READ_TOKEN = 'test-directus-read-token';
-    process.env.CMS_REVALIDATE_SECRET = TEST_SECRET;
+const mockedRevalidateTag = jest.mocked(revalidateTag);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  resetCmsEnvForTests();
+  process.env.DIRECTUS_URL = 'http://directus:8055';
+  process.env.DIRECTUS_READ_TOKEN = 'test-directus-read-token';
+  process.env.CMS_REVALIDATE_SECRET = SECRET;
+});
+
+afterEach(() => {
+  resetCmsEnvForTests();
+  delete process.env.DIRECTUS_URL;
+  delete process.env.DIRECTUS_READ_TOKEN;
+  delete process.env.CMS_REVALIDATE_SECRET;
+});
+
+describe('verifyCmsSignature', () => {
+  const raw = JSON.stringify({ collection: 'cms_pages', keys: [PAGE_A] });
+
+  it('accepts a hex HMAC-SHA256 signature', () => {
+    expect(
+      verifyCmsSignature(raw, computeCmsSignature(raw, SECRET), SECRET),
+    ).toBe(true);
   });
 
-  afterEach(() => {
-    resetCmsEnvForTests();
-    delete process.env.DIRECTUS_URL;
-    delete process.env.DIRECTUS_READ_TOKEN;
+  it('accepts a sha256=-prefixed signature', () => {
+    expect(
+      verifyCmsSignature(
+        raw,
+        `sha256=${computeCmsSignature(raw, SECRET)}`,
+        SECRET,
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects altered, malformed, empty or wrong-secret signatures', () => {
+    const valid = computeCmsSignature(raw, SECRET);
+    const altered = `${valid.slice(0, -1)}${valid.endsWith('0') ? '1' : '0'}`;
+
+    expect(verifyCmsSignature(raw, altered, SECRET)).toBe(false);
+    expect(verifyCmsSignature(raw, 'not-a-valid-hex', SECRET)).toBe(false);
+    expect(verifyCmsSignature(raw, '', SECRET)).toBe(false);
+    expect(verifyCmsSignature(raw, null, SECRET)).toBe(false);
+    expect(verifyCmsSignature(raw, valid, 'wrong-secret')).toBe(false);
+  });
+
+  it('is sensitive to the exact raw bytes, including whitespace', () => {
+    const spaced = raw.replace(':', ': ');
+    expect(
+      verifyCmsSignature(spaced, computeCmsSignature(raw, SECRET), SECRET),
+    ).toBe(false);
+  });
+});
+
+describe('POST /api/cms/revalidate — signature', () => {
+  it('500 internal when CMS_REVALIDATE_SECRET is not configured', async () => {
     delete process.env.CMS_REVALIDATE_SECRET;
+    resetCmsEnvForTests();
+
+    const res = await POST(signed({ collection: 'cms_pages', keys: [PAGE_A] }));
+
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe('internal');
+    expect(mockedRevalidateTag).not.toHaveBeenCalled();
   });
 
-  describe('verifyCmsSignature', () => {
-    it('returns true for a valid hex HMAC-SHA256 signature', () => {
-      const rawBody = '{"collection":"cms_pages","keys":["42"]}';
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
+  it('401 unauthenticated when the header is missing', async () => {
+    const raw = JSON.stringify({ collection: 'cms_pages', keys: [PAGE_A] });
+    const res = await POST(webhook(raw, null));
 
-      expect(verifyCmsSignature(rawBody, signature, TEST_SECRET)).toBe(true);
-    });
-
-    it('returns true for a valid sha256=-prefixed signature', () => {
-      const rawBody = '{"collection":"cms_site_settings"}';
-      const signature = `sha256=${computeCmsSignature(rawBody, TEST_SECRET)}`;
-
-      expect(verifyCmsSignature(rawBody, signature, TEST_SECRET)).toBe(true);
-    });
-
-    it('returns false when signature is invalid, wrong length, or empty', () => {
-      const rawBody = '{"collection":"cms_pages","keys":["42"]}';
-      const validSig = computeCmsSignature(rawBody, TEST_SECRET);
-      const alteredSig = `${validSig.slice(0, -1)}${validSig.endsWith('0') ? '1' : '0'}`;
-
-      expect(verifyCmsSignature(rawBody, alteredSig, TEST_SECRET)).toBe(false);
-      expect(verifyCmsSignature(rawBody, 'not-a-valid-hex', TEST_SECRET)).toBe(false);
-      expect(verifyCmsSignature(rawBody, '', TEST_SECRET)).toBe(false);
-      expect(verifyCmsSignature(rawBody, null, TEST_SECRET)).toBe(false);
-      expect(verifyCmsSignature(rawBody, validSig, 'wrong-secret')).toBe(false);
-    });
-
-    it('is sensitive to exact raw body bytes including whitespace', () => {
-      const compactBody = '{"collection":"cms_pages","keys":["42"]}';
-      const spacedBody = '{ "collection": "cms_pages", "keys": ["42"] }';
-      const signature = computeCmsSignature(compactBody, TEST_SECRET);
-
-      expect(verifyCmsSignature(spacedBody, signature, TEST_SECRET)).toBe(false);
-    });
+    expect(res.status).toBe(401);
+    expect((await res.json()).error.code).toBe('unauthenticated');
+    expect(mockedRevalidateTag).not.toHaveBeenCalled();
   });
 
-  describe('signature verification on HTTP handler', () => {
-    it('returns 500 when CMS env is not configured', async () => {
-      delete process.env.CMS_REVALIDATE_SECRET;
-      resetCmsEnvForTests();
+  it('401 when signed with another secret', async () => {
+    const raw = JSON.stringify({ collection: 'cms_pages', keys: [PAGE_A] });
+    const res = await POST(webhook(raw, computeCmsSignature(raw, 'other')));
 
-      const rawBody = JSON.stringify({ collection: 'cms_pages', keys: ['10'] });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-
-      expect(response.status).toBe(500);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
-
-    it('returns 401 and does not revalidate when x-cms-signature header is missing', async () => {
-      const rawBody = JSON.stringify({ collection: 'cms_pages', keys: ['10'] });
-      const response = await POST(buildWebhookRequest(rawBody, null));
-
-      expect(response.status).toBe(401);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
-
-    it('returns 401 and does not revalidate when x-cms-signature is invalid', async () => {
-      const rawBody = JSON.stringify({ collection: 'cms_pages', keys: ['10'] });
-      const invalidSig = computeCmsSignature(rawBody, 'wrong-secret');
-      const response = await POST(buildWebhookRequest(rawBody, invalidSig));
-
-      expect(response.status).toBe(401);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
-
-    it('returns 401 when raw body was modified after signing', async () => {
-      const signedBody = '{"collection":"cms_pages","keys":["10"]}';
-      const tamperedBody = '{"collection":"cms_pages","keys":["99"]}';
-      const signature = computeCmsSignature(signedBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(tamperedBody, signature));
-
-      expect(response.status).toBe(401);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
+    expect(res.status).toBe(401);
+    expect(mockedRevalidateTag).not.toHaveBeenCalled();
   });
 
-  describe('server-side tag derivation & raw tag rejection', () => {
-    it('derives cms:page-id:{id} and cms:routes for cms_pages', async () => {
-      const rawBody = JSON.stringify({
-        collection: 'cms_pages',
-        keys: ['page-uuid-1', 202, 'page-uuid-1'],
-      });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-      const json = (await response.json()) as {
-        revalidated: boolean;
-        collection: string;
-        tags: string[];
-      };
-
-      expect(response.status).toBe(200);
-      expect(json).toEqual({
-        revalidated: true,
-        collection: 'cms_pages',
-        tags: ['cms:page-id:page-uuid-1', 'cms:page-id:202', 'cms:routes'],
-      });
-      expect(mockedRevalidateTag).toHaveBeenCalledTimes(3);
-      expect(mockedRevalidateTag).toHaveBeenNthCalledWith(1, 'cms:page-id:page-uuid-1', {
-        expire: 0,
-      });
-      expect(mockedRevalidateTag).toHaveBeenNthCalledWith(2, 'cms:page-id:202', {
-        expire: 0,
-      });
-      expect(mockedRevalidateTag).toHaveBeenNthCalledWith(3, 'cms:routes', {
-        expire: 0,
-      });
+  it('401 when the body changed after signing', async () => {
+    const signedRaw = JSON.stringify({
+      collection: 'cms_pages',
+      keys: [PAGE_A],
     });
+    const tampered = JSON.stringify({
+      collection: 'cms_pages',
+      keys: [PAGE_B],
+    });
+    const res = await POST(
+      webhook(tampered, computeCmsSignature(signedRaw, SECRET)),
+    );
 
-    it('derives cms:redirects for cms_page_redirects', async () => {
-      const rawBody = JSON.stringify({
+    expect(res.status).toBe(401);
+    expect(mockedRevalidateTag).not.toHaveBeenCalled();
+  });
+
+  it('does not require an Origin header (server-to-server)', async () => {
+    const res = await POST(
+      signed({ collection: 'cms_site_settings', keys: [] }),
+    );
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('POST /api/cms/revalidate — tags', () => {
+  it('cms_pages → page-id tag per unique key + routes', async () => {
+    const res = await POST(
+      signed({ collection: 'cms_pages', keys: [PAGE_A, PAGE_B, PAGE_A] }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ revalidated: 3 });
+    expect(mockedRevalidateTag.mock.calls).toEqual([
+      [`cms:page-id:${PAGE_A}`, { expire: 0 }],
+      [`cms:page-id:${PAGE_B}`, { expire: 0 }],
+      ['cms:routes', { expire: 0 }],
+    ]);
+  });
+
+  it('cms_pages with no keys still expires routes', async () => {
+    const res = await POST(signed({ collection: 'cms_pages', keys: [] }));
+
+    expect(await res.json()).toEqual({ revalidated: 1 });
+    expect(mockedRevalidateTag.mock.calls).toEqual([
+      ['cms:routes', { expire: 0 }],
+    ]);
+  });
+
+  it('cms_page_redirects → redirects', async () => {
+    const res = await POST(
+      signed({ collection: 'cms_page_redirects', keys: [7] }),
+    );
+
+    expect(await res.json()).toEqual({ revalidated: 1 });
+    expect(mockedRevalidateTag.mock.calls).toEqual([
+      ['cms:redirects', { expire: 0 }],
+    ]);
+  });
+
+  it('cms_site_settings → settings', async () => {
+    const res = await POST(
+      signed({ collection: 'cms_site_settings', keys: [1] }),
+    );
+
+    expect(await res.json()).toEqual({ revalidated: 1 });
+    expect(mockedRevalidateTag.mock.calls).toEqual([
+      ['cms:settings', { expire: 0 }],
+    ]);
+  });
+});
+
+describe('POST /api/cms/revalidate — validation', () => {
+  it.each([
+    [
+      'a body that names tags',
+      { collection: 'cms_pages', keys: [PAGE_A], tags: ['cms:settings'] },
+    ],
+    ['tags without a collection', { tags: ['cms:routes'] }],
+    ['an unknown collection', { collection: 'directus_users', keys: [] }],
+    [
+      'a key that is not a UUID or integer',
+      { collection: 'cms_pages', keys: ['42:cms:settings'] },
+    ],
+    [
+      'more than 100 keys',
+      {
         collection: 'cms_page_redirects',
-        keys: ['1'],
-      });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
+        keys: Array.from({ length: 101 }, (_, i) => i),
+      },
+    ],
+  ])('422 validation_failed for %s', async (_label, body) => {
+    const res = await POST(signed(body));
 
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-      const json = (await response.json()) as { tags: string[] };
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.code).toBe('validation_failed');
+    expect(mockedRevalidateTag).not.toHaveBeenCalled();
+  });
 
-      expect(response.status).toBe(200);
-      expect(json.tags).toEqual(['cms:redirects']);
-      expect(mockedRevalidateTag).toHaveBeenCalledTimes(1);
-      expect(mockedRevalidateTag).toHaveBeenCalledWith('cms:redirects', { expire: 0 });
-    });
+  it('422 for malformed JSON', async () => {
+    const raw = '{invalid-json';
+    const res = await POST(webhook(raw, computeCmsSignature(raw, SECRET)));
 
-    it('derives cms:settings for cms_site_settings', async () => {
-      const rawBody = JSON.stringify({
-        collection: 'cms_site_settings',
-      });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-      const json = (await response.json()) as { tags: string[] };
-
-      expect(response.status).toBe(200);
-      expect(json.tags).toEqual(['cms:settings']);
-      expect(mockedRevalidateTag).toHaveBeenCalledTimes(1);
-      expect(mockedRevalidateTag).toHaveBeenCalledWith('cms:settings', { expire: 0 });
-    });
-
-    it('rejects payloads attempting to pass raw tag names', async () => {
-      const rawBody = JSON.stringify({
-        collection: 'cms_pages',
-        keys: ['42'],
-        tags: ['cms:settings', 'raw-arbitrary-tag'],
-      });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-
-      expect(response.status).toBe(422);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
-
-    it('rejects payloads with only raw tags and no valid collection', async () => {
-      const rawBody = JSON.stringify({
-        tags: ['cms:routes'],
-      });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-
-      expect(response.status).toBe(422);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
-
-    it('rejects keys containing tag delimiters or path characters', async () => {
-      const rawBody = JSON.stringify({
-        collection: 'cms_pages',
-        keys: ['42:cms:settings'],
-      });
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-
-      expect(response.status).toBe(422);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
-
-    it('returns 400 for malformed JSON even with a valid signature', async () => {
-      const rawBody = '{invalid-json';
-      const signature = computeCmsSignature(rawBody, TEST_SECRET);
-
-      const response = await POST(buildWebhookRequest(rawBody, signature));
-
-      expect(response.status).toBe(400);
-      expect(mockedRevalidateTag).not.toHaveBeenCalled();
-    });
+    expect(res.status).toBe(422);
+    expect(mockedRevalidateTag).not.toHaveBeenCalled();
   });
 });
