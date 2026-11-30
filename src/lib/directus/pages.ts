@@ -35,6 +35,7 @@ import {
   type PageStatus,
   pageStatusSchema,
   pageTypeSchema,
+  type ReviewAction,
   reviewActionSchema,
 } from '@/lib/cms/vocab';
 import {
@@ -721,7 +722,7 @@ async function patchStatus(
 async function createReviewEvent(
   session: CmsSession,
   pageId: string,
-  action: 'submitted' | 'changes_requested' | 'approved',
+  action: ReviewAction,
   from: PageStatus,
   to: PageStatus,
   comment: string | null,
@@ -1092,4 +1093,107 @@ export async function publishPage(
   revalidatePublished(id, route);
 
   return getPageDetail(session, id);
+}
+
+/* --------------------------------------------- Unpublish and archive (B7) */
+
+/**
+ * PATCH that clears the live pointer and rewrites the working-copy status.
+ *
+ * Clearing `published_revision` is what takes the public URL down (public reads
+ * go through the published revision). `published_at` / `published_by` follow it
+ * out, so the row keeps no memory of the retracted publication. The publisher
+ * field list in migration 004 covers every field written here.
+ */
+async function retractPublication(
+  session: CmsSession,
+  id: string,
+  to: PageStatus,
+): Promise<void> {
+  try {
+    await directusAsUser(
+      session.accessToken,
+      `/items/cms_pages/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: {
+          published_revision: null,
+          published_at: null,
+          published_by: null,
+          status: to,
+        },
+      },
+    );
+  } catch (error) {
+    if (error instanceof DirectusRequestError && error.code === 'forbidden') {
+      throw new CmsError(
+        'invalid_transition',
+        DENIAL_MESSAGE.invalid_transition,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Shared body of `unpublish` and `archive` (publisher only, comment optional):
+ *
+ * 1. authorize + `expectedUpdatedAt`;
+ * 2. PATCH — clears `published_revision`/`published_at`/`published_by` and
+ *    sets the new working-copy status;
+ * 3. write the `unpublished` / `archived` event (failure logged, not fatal:
+ *    the publication is already retracted, and a 5xx would make the publisher
+ *    retry into `invalid_transition` — same reasoning as publish);
+ * 4. revalidate the page's tags and `cms:routes`, so the public URL answers
+ *    404 on the next request.
+ */
+async function retractPage(
+  session: CmsSession,
+  action: 'unpublish' | 'archive',
+  id: string,
+  input: CmsRequestBody<'unpublishPage'>,
+): Promise<PageDetail> {
+  const { page, route } = await readPage(session, id);
+  assertAuthorized(session.user, action, page);
+  assertFresh(page, input.expectedUpdatedAt);
+
+  const to = nextStatus(action, page.status);
+  await retractPublication(session, id, to);
+
+  try {
+    await createReviewEvent(
+      session,
+      id,
+      action === 'unpublish' ? 'unpublished' : 'archived',
+      page.status,
+      to,
+      input.comment ?? null,
+    );
+  } catch (error) {
+    logError(LOG_SCOPE, `page ${action} succeeded but the event write failed`, {
+      pageId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  revalidatePublished(id, route);
+
+  return getPageDetail(session, id);
+}
+
+/** Take the live revision down; the working copy is kept (publisher only). */
+export async function unpublishPage(
+  session: CmsSession,
+  id: string,
+  input: CmsRequestBody<'unpublishPage'>,
+): Promise<PageDetail> {
+  return retractPage(session, 'unpublish', id, input);
+}
+
+/** Archive instead of delete (C6); also unpublishes (publisher only). */
+export async function archivePage(
+  session: CmsSession,
+  id: string,
+  input: CmsRequestBody<'archivePage'>,
+): Promise<PageDetail> {
+  return retractPage(session, 'archive', id, input);
 }
