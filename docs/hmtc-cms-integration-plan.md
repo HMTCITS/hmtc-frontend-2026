@@ -81,7 +81,7 @@ Restore copies a snapshot into `cms_pages.blocks` as a new draft and never publi
 
 ## 4. How published content reaches the public website
 
-**Soft-404 trap fixed (R1).** `src/app/providers.tsx` no longer wraps every page in `<React.Suspense>`. The `gallery` and `coming-soon` routes have local boundaries for `useSearchParams`, while lazy landing sections retain their own boundary. A `notFound()` call before the first flush now returns HTTP 404. Local HTTP checks confirmed 200 for an existing 2026 proker route, 404 for a missing year, and 404 for a temporary route calling `notFound()`; the temporary route was removed. The existing `dynamicParams=false` proker routes remain unchanged.
+**Soft-404 trap fixed (R1).** `src/app/providers.tsx` no longer wraps every page in `<React.Suspense>`. `coming-soon` has a local boundary for `useSearchParams`, while lazy landing sections retain their own boundary. The legacy `/gallery` route and its NRP gate were removed under R5, so `/gallery` now returns the app's 404. A `notFound()` call before the first flush now returns HTTP 404. Local HTTP checks confirmed 200 for an existing 2026 proker route, 404 for a missing year, and 404 for a temporary route calling `notFound()`; the temporary route was removed. The existing `dynamicParams=false` proker routes remain unchanged.
 
 **Route shape.** Keep the existing per-proker folders (`src/app/<dept>/<proker>/[year]/page.tsx`). A proker moves to the CMS **one at a time** (the controlled rollout from spec §13). Its `[year]/page.tsx` switches from hardcoded `PageContent` to this:
 
