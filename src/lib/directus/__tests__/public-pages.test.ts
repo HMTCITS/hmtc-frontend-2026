@@ -153,12 +153,12 @@ describe('getPublishedPage', () => {
     }
   });
 
-  it('tags the identity read with the page tag and the revision read with page + page-id', async () => {
+  it('tags the identity read with page + routes and the revision read with page + page-id', async () => {
     mockHappyPath();
     await getPublishedPage(DEPT, PROKER, YEAR);
 
     const pageTag = `cms:page:${DEPT}/${PROKER}/${YEAR}`;
-    expect(call(0).init.next?.tags).toEqual([pageTag]);
+    expect(call(0).init.next?.tags).toEqual([pageTag, 'cms:routes']);
     expect(call(1).init.next?.tags).toEqual([
       pageTag,
       `cms:page-id:${PAGE_ID}`,
