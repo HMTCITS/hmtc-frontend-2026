@@ -98,7 +98,9 @@ const config: Config = {
   // ],
 
   // A map from regular expressions to module names or to arrays of module names that allow to stub out resources with a single module
-  // moduleNameMapper: {},
+  moduleNameMapper: {
+    '^@/(.*)$': '<rootDir>/src/$1',
+  },
 
   // An array of regexp pattern strings, matched against all module paths before considered 'visible' to the module loader
   // modulePathIgnorePatterns: [],
@@ -155,6 +157,8 @@ const config: Config = {
 
   // The test environment that will be used for testing
   testEnvironment: 'jsdom',
+  // Integration tests need a running Directus; run them with `pnpm test:integration`.
+  testPathIgnorePatterns: ['/node_modules/', '\\.integration\\.test\\.'],
 
   // Options that will be passed to the testEnvironment
   // testEnvironmentOptions: {},
