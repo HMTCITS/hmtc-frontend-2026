@@ -25,6 +25,7 @@ import type {
   PageDetail,
   PageSummary,
   ReviewEventDto,
+  RevisionSummary,
   SessionUser,
 } from '@/lib/cms/dto';
 import { CmsError, toValidationIssues } from '@/lib/cms/errors';
@@ -1090,6 +1091,126 @@ export async function publishPage(
     });
   }
   revalidatePublished(id, route);
+
+  return getPageDetail(session, id);
+}
+
+/* ---------------------------------------------- Revisions: list + restore (B8) */
+
+const revisionRowSchema = z.object({
+  id: z.uuid(),
+  revision_number: z.number().int().positive(),
+  title: z.string(),
+  author: z.string().nullable(),
+  change_note: z.string().nullable(),
+  date_created: z.iso.datetime({ offset: true }),
+});
+
+/**
+ * Snapshots of one page, newest first (DoD 1). `isPublished` marks the
+ * revision the public URL currently serves (`cms_pages.published_revision`).
+ *
+ * Any member who can read the page can read its history — the same audience as
+ * `PageDetail.history`.
+ */
+export async function listRevisions(
+  session: CmsSession,
+  id: string,
+): Promise<RevisionSummary[]> {
+  const { page } = await readPage(session, id);
+
+  const raw = await directusAsUser<unknown>(
+    session.accessToken,
+    `/items/cms_page_revisions?${query({
+      fields: 'id,revision_number,title,author,change_note,date_created',
+      filter: { page: { _eq: page.id } },
+      sort: '-revision_number',
+      limit: '-1',
+    })}`,
+  );
+
+  const rows = parseRow(
+    listSchema(revisionRowSchema),
+    raw,
+    'cms_page_revisions list',
+  ).data;
+
+  return rows.map((row) => ({
+    id: row.id,
+    revisionNumber: row.revision_number,
+    title: row.title,
+    authorId: row.author,
+    authorName:
+      row.author === session.user.id ? session.user.name : OTHER_ACTOR_NAME,
+    changeNote: row.change_note,
+    createdAt: iso(row.date_created),
+    isPublished: row.id === page.publishedRevisionId,
+  }));
+}
+
+/**
+ * Restore (C8): copy a snapshot's blocks into the working copy as a draft.
+ *
+ * Only `cms_pages.blocks` is written — `published_revision` is untouched, so a
+ * live page keeps serving its published revision until it is published again.
+ * History is append-only: the restore itself writes no review event, and later
+ * history stays intact (the snapshot row is immutable by trigger).
+ */
+export async function restoreRevision(
+  session: CmsSession,
+  id: string,
+  revisionId: string,
+  input: CmsRequestBody<'restoreRevision'>,
+): Promise<PageDetail> {
+  const { page } = await readPage(session, id);
+
+  let raw: unknown;
+  try {
+    raw = await directusAsUser<unknown>(
+      session.accessToken,
+      `/items/cms_page_revisions/${encodeURIComponent(revisionId)}`,
+    );
+  } catch (error) {
+    if (isHidden(error)) {
+      throw new CmsError('not_found', 'Revisi tidak ditemukan.');
+    }
+    throw error;
+  }
+
+  const revision = parseRow(
+    itemSchema(revisionRowSchema.extend({ blocks: z.unknown() })),
+    raw,
+    'cms_page_revisions item',
+  ).data;
+
+  // parseBlocksForWrite validates the snapshot against the CURRENT registry;
+  // a snapshot older than the schema is migrated on read (blocks.ts) or
+  // rejected — restoring it verbatim into the working copy would only push the
+  // failure to save time.
+  const blocks = parseBlocksForWrite(revision.blocks ?? [], 'draft');
+
+  if (page.updatedAt !== input.expectedUpdatedAt) {
+    throw new CmsError('stale_write', STALE_WRITE_MESSAGE);
+  }
+
+  try {
+    await directusAsUser(
+      session.accessToken,
+      `/items/cms_pages/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: { blocks },
+      },
+    );
+  } catch (error) {
+    if (error instanceof DirectusRequestError && error.code === 'forbidden') {
+      throw new CmsError(
+        'invalid_transition',
+        'Restore tidak tersedia pada status halaman saat ini.',
+      );
+    }
+    throw error;
+  }
 
   return getPageDetail(session, id);
 }
