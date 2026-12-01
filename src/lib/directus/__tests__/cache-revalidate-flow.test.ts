@@ -73,6 +73,21 @@ describe('Directus cache revalidation Flow signer', () => {
     });
   });
 
+  it('accepts exactly 100 keys', () => {
+    const keys = Array.from({ length: 100 }, (_, index) => index + 1);
+    const result = runScriptWithSecret('local-test-secret', { keys });
+
+    expect(JSON.parse(result.body)).toEqual({ collection: 'cms_pages', keys });
+  });
+
+  it('rejects more than 100 keys', () => {
+    const keys = Array.from({ length: 101 }, (_, index) => index + 1);
+
+    expect(() => runScriptWithSecret('local-test-secret', { keys })).toThrow(
+      'Expected 1–100 UUID or integer keys in $trigger.keys',
+    );
+  });
+
   it('rejects an empty key list before sending an invalid webhook', () => {
     expect(() =>
       runScriptWithSecret('local-test-secret', { keys: [] }),
