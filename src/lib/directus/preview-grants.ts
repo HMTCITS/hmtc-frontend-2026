@@ -23,7 +23,11 @@ import {
   parseBlocksForRead,
   parseBlocksForWrite,
 } from '@/lib/directus/blocks';
-import { directusAsUser, DirectusRequestError } from '@/lib/directus/client';
+import {
+  directusAsUser,
+  directusReadNoStore,
+  DirectusRequestError,
+} from '@/lib/directus/client';
 import { logInfo } from '@/lib/directus/logger';
 import {
   canRead,
@@ -143,6 +147,92 @@ async function loadPage<T extends { department: string }>(
     throw new CmsError('not_found', NOT_FOUND_MESSAGE);
   }
   return row;
+}
+
+/* ------------------------------------------------------------- Public read */
+
+const previewGrantLookupSchema = z.object({
+  id: z.uuid(),
+  page: z.uuid(),
+  revision: z.uuid(),
+  expires_at: timestamp,
+  revoked_at: timestamp.nullable(),
+});
+
+const previewRevisionLookupSchema = z.object({
+  id: z.uuid(),
+  page: z.uuid(),
+  title: z.string(),
+  blocks: z.unknown(),
+  blocks_schema_version: z.number().int().positive(),
+});
+
+/** A public bearer-link lookup; token material and draft content are never cached. */
+export async function getPreviewRevision(token: string): Promise<{
+  title: string;
+  blocks: ReturnType<typeof parseBlocksForRead>['blocks'];
+} | null> {
+  const tokenHash = hashPreviewToken(token);
+  const grantPath = `/items/cms_preview_grants?${query({
+    fields: 'id,page,revision,expires_at,revoked_at',
+    filter: { token_hash: { _eq: tokenHash } },
+    limit: '1',
+  })}`;
+
+  let raw: unknown;
+  try {
+    raw = await directusReadNoStore<unknown>(grantPath);
+  } catch (error) {
+    if (error instanceof DirectusRequestError && error.code === 'not_found') {
+      return null;
+    }
+    throw error;
+  }
+
+  const rows = parseRow(
+    listSchema(previewGrantLookupSchema),
+    raw,
+    'cms_preview_grants lookup',
+  ).data;
+  const grant = rows[0];
+  if (
+    !grant ||
+    grant.revoked_at !== null ||
+    !Number.isFinite(Date.parse(grant.expires_at)) ||
+    Date.parse(grant.expires_at) <= Date.now()
+  ) {
+    return null;
+  }
+
+  let revisionRaw: unknown;
+  try {
+    revisionRaw = await directusReadNoStore<unknown>(
+      `/items/cms_page_revisions/${encodeURIComponent(grant.revision)}?${query({
+        fields: 'id,page,title,blocks,blocks_schema_version',
+      })}`,
+    );
+  } catch (error) {
+    if (error instanceof DirectusRequestError && error.code === 'not_found') {
+      return null;
+    }
+    throw error;
+  }
+
+  const revision = parseRow(
+    itemSchema(previewRevisionLookupSchema),
+    revisionRaw,
+    'cms_page_revisions preview',
+  ).data;
+  if (
+    revision.id !== grant.revision ||
+    revision.page !== grant.page ||
+    revision.blocks_schema_version > BLOCKS_SCHEMA_VERSION
+  ) {
+    return null;
+  }
+
+  const { blocks } = parseBlocksForRead(revision.blocks);
+  return { title: revision.title, blocks };
 }
 
 /* ------------------------------------------------------------------ List */

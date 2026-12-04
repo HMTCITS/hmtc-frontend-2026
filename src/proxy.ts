@@ -303,8 +303,13 @@ export async function proxy(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
 
   // Preview routes are bearer-token gated in the page handler; bypass gating here
+  // and mark every response as private, non-indexable bearer-link content.
   if (isPreviewPath(pathname)) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
   }
 
   // CMS: closed until CMS_DASHBOARD_ENABLED=1 in production. When open, the

@@ -278,6 +278,24 @@ export async function directusRead<T>(
  * cookie is decoded by `session.ts`, which is the only module that should know
  * about cookie names.
  */
+/** Read public CMS data without putting bearer-link content in the Data Cache. */
+export async function directusReadNoStore<T>(path: string): Promise<T> {
+  const env = getCmsEnv();
+  const url = joinUrl(env.directusUrl, path);
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${env.readToken}`,
+    },
+    cache: 'no-store',
+  });
+
+  if (!response.ok) throw await buildError(response);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
 export async function directusAsUser<T>(
   accessToken: string,
   path: string,

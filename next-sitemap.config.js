@@ -7,6 +7,7 @@ module.exports = {
     '/forgot-password*',
     '/change-password*',
     '/coming-soon*',
+    '/preview/*',
   ],
   changefreq: 'daily',
   robotsTxtOptions: {
