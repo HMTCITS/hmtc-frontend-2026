@@ -9,6 +9,8 @@ import {
   Glasses,
   RefreshCcw,
 } from 'lucide-react';
+import { useReducedMotion } from 'motion/react';
+import { useEffect, useState } from 'react';
 
 import NextImage from '@/components/NextImage';
 import PixelBlast from '@/components/PixelBlast';
@@ -42,12 +44,12 @@ type SeminarTopic = {
   title: string;
   description: string;
   iconKey:
-  | 'brainCircuit'
-  | 'cog'
-  | 'refreshCcw'
-  | 'gamepad2'
-  | 'glasses'
-  | 'bookOpen';
+    | 'brainCircuit'
+    | 'cog'
+    | 'refreshCcw'
+    | 'gamepad2'
+    | 'glasses'
+    | 'bookOpen';
 };
 
 type SeminarMetaItem = {
@@ -86,6 +88,7 @@ export type SeminarEventContent = {
 
 type SeminarEventTemplateProps = {
   content: SeminarEventContent;
+  showFooter?: boolean;
 };
 
 function SpeakerPreview({
@@ -156,7 +159,15 @@ function BenefitCard({ benefit }: { benefit: string }) {
 
 export default function SeminarEventTemplate({
   content,
+  showFooter = true,
 }: SeminarEventTemplateProps) {
+  const shouldReduceMotion = useReducedMotion();
+  const [isHydrated, setIsHydrated] = useState(false);
+
+  useEffect(() => {
+    setIsHydrated(true);
+  }, []);
+
   return (
     <>
       <NavbarLanding isActive />
@@ -165,22 +176,24 @@ export default function SeminarEventTemplate({
         <section className='relative overflow-hidden px-4 py-12 sm:px-8 lg:px-20 lg:py-16'>
           <div className='pointer-events-none absolute inset-0 opacity-40'>
             {/* Background from React Bits */}
-            <PixelBlast
-              variant='square'
-              pixelSize={5}
-              color='#0078B4'
-              patternScale={3}
-              patternDensity={1.1}
-              enableRipples
-              rippleSpeed={0.2}
-              rippleThickness={0.13}
-              rippleIntensityScale={1}
-              speed={0.5}
-              transparent
-              edgeFade={0.5}
-              className='h-full w-full'
-              style={{}}
-            />
+            {isHydrated && shouldReduceMotion ? null : (
+              <PixelBlast
+                variant='square'
+                pixelSize={5}
+                color='#0078B4'
+                patternScale={3}
+                patternDensity={1.1}
+                enableRipples
+                rippleSpeed={0.2}
+                rippleThickness={0.13}
+                rippleIntensityScale={1}
+                speed={0.5}
+                transparent
+                edgeFade={0.5}
+                className='h-full w-full'
+                style={{}}
+              />
+            )}
           </div>
           <div className='pointer-events-none absolute inset-0' />
 
@@ -338,7 +351,7 @@ export default function SeminarEventTemplate({
         <SeminarRegistrationForm registration={content.registration} />
       </main>
 
-      <Footer />
+      {showFooter ? <Footer /> : null}
     </>
   );
 }

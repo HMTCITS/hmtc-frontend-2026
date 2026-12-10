@@ -67,7 +67,8 @@ const href = z
     (value) =>
       value.startsWith('/')
         ? !value.startsWith('//')
-        : /^(https:\/\/|mailto:)/.test(value),
+        : /^#[A-Za-z][A-Za-z0-9_-]*$/.test(value) ||
+          /^(https:\/\/|mailto:)/.test(value),
     'tautan harus path internal, https, atau mailto',
   );
 
@@ -170,6 +171,97 @@ export const dividerBlock = defineBlock('divider', 1, {
   spacing: z.enum(['sm', 'md', 'lg']),
 });
 
+/** Bespoke Seminar Dosen page content, including its live registration form. */
+export const seminarDosenBlock = defineBlock('seminarDosen', 1, {
+  content: z.strictObject({
+    breadcrumb: z.strictObject({
+      orgName: z.string().min(1),
+      divisionName: z.string().min(1),
+    }),
+    title: z.string().min(1).max(BLOCK_LIMITS.heroTitleChars),
+    summary: z.string().min(1).max(600),
+    cta: callToAction,
+    heroImage: z.strictObject({
+      asset: assetId,
+      alt: z.string().min(1).max(160),
+    }),
+    speaker: z.strictObject({
+      name: z.string().min(1).max(120),
+      title: z.string().min(1).max(160),
+      description: z.string().min(1).max(1000),
+      image: z.strictObject({
+        asset: assetId,
+        alt: z.string().min(1).max(160),
+      }),
+      badges: z.array(z.string().min(1).max(100)).max(8),
+      stats: z
+        .array(
+          z.strictObject({
+            label: z.string().min(1).max(40),
+            value: z.string().min(1).max(40),
+          }),
+        )
+        .max(8),
+    }),
+    metaItems: z
+      .array(
+        z.strictObject({
+          label: z.string().min(1).max(40),
+          value: z.string().min(1).max(160),
+        }),
+      )
+      .min(1)
+      .max(BLOCK_LIMITS.detailItems),
+    topics: z
+      .array(
+        z.strictObject({
+          title: z.string().min(1).max(120),
+          description: z.string().min(1).max(300),
+          iconKey: z.enum([
+            'brainCircuit',
+            'cog',
+            'refreshCcw',
+            'gamepad2',
+            'glasses',
+            'bookOpen',
+          ]),
+        }),
+      )
+      .min(1)
+      .max(12),
+    benefits: z.array(z.string().min(1).max(300)).max(12).optional(),
+    registration: z.strictObject({
+      id: blockId,
+      eyebrow: z.string().min(1).max(80),
+      title: z.string().min(1).max(120),
+      description: z.string().min(1).max(600),
+      eligibilityNote: z.string().max(300).optional(),
+      fields: z
+        .array(
+          z.strictObject({
+            id: z
+              .string()
+              .regex(/^[a-zA-Z][a-zA-Z0-9]*$/)
+              .max(40),
+            label: z.string().min(1).max(80),
+            placeholder: z.string().max(120),
+            type: z.enum(['input', 'select']).optional(),
+            options: z.array(z.string().min(1).max(80)).max(30).optional(),
+            optional: z.boolean().optional(),
+          }),
+        )
+        .min(1)
+        .max(12),
+      submitLabel: z.string().min(1).max(BLOCK_LIMITS.ctaLabelChars),
+      successMessage: z.string().max(300).optional(),
+      rsvpClosesAt: z.string().datetime({ offset: true }).optional(),
+      closedMessage: z.string().max(200).optional(),
+      attendanceLink: z.string().max(255).optional(),
+      quota: z.number().int().positive().optional(),
+    }),
+  }),
+});
+
 /** Discriminated union of every approved block. Adding one starts here. */
 export const blockSchema = z.discriminatedUnion('type', [
   heroBlock,
@@ -179,6 +271,7 @@ export const blockSchema = z.discriminatedUnion('type', [
   galleryBlock,
   ctaBlock,
   dividerBlock,
+  seminarDosenBlock,
 ]);
 
 export type Block = z.infer<typeof blockSchema>;
@@ -193,6 +286,7 @@ export const BLOCK_TYPES = [
   'gallery',
   'cta',
   'divider',
+  'seminarDosen',
 ] as const satisfies readonly BlockType[];
 
 /**
@@ -268,11 +362,13 @@ export function findPlaceholders(
  * drafts and previews but block publishing.
  */
 export const publishBlocksSchema = blocksSchema.superRefine((blocks, ctx) => {
-  const heroes = blocks.filter((block) => block.type === 'hero');
-  if (heroes.length !== 1) {
+  const pageHeadings = blocks.filter(
+    (block) => block.type === 'hero' || block.type === 'seminarDosen',
+  );
+  if (pageHeadings.length !== 1) {
     ctx.addIssue({
       code: 'custom',
-      message: 'halaman harus punya tepat satu blok hero sebelum publish',
+      message: 'halaman harus punya tepat satu blok pembuka sebelum publish',
       path: [],
     });
   }
@@ -318,6 +414,7 @@ export const BLOCK_META = {
   gallery: { label: 'Gallery', category: 'event', singleton: false },
   cta: { label: 'Call to Action', category: 'content', singleton: false },
   divider: { label: 'Divider', category: 'layout', singleton: false },
+  seminarDosen: { label: 'Seminar Dosen', category: 'event', singleton: true },
 } as const satisfies Record<
   BlockType,
   {
@@ -390,6 +487,55 @@ export const blockDefaults: BlockDefaults = {
     version: 1,
     id: newBlockId(),
     props: { spacing: 'md' },
+  }),
+  seminarDosen: () => ({
+    type: 'seminarDosen',
+    version: 1,
+    id: newBlockId(),
+    props: {
+      content: {
+        breadcrumb: {
+          orgName: 'HMTC Niat Baik',
+          divisionName: 'Research and Technology',
+        },
+        title: 'Seminar Dosen',
+        summary: 'Ringkasan seminar.',
+        cta: { label: 'Register Now', href: '#seminar-registration' },
+        heroImage: {
+          asset: '00000000-0000-4000-8000-000000000001',
+          alt: 'Seminar',
+        },
+        speaker: {
+          name: 'Pembicara',
+          title: 'Dosen',
+          description: 'Profil pembicara.',
+          image: {
+            asset: '00000000-0000-4000-8000-000000000002',
+            alt: 'Foto pembicara',
+          },
+          badges: [],
+          stats: [],
+        },
+        metaItems: [{ label: 'Tanggal', value: 'Tanggal acara' }],
+        topics: [
+          {
+            title: 'Topik',
+            description: 'Deskripsi topik.',
+            iconKey: 'brainCircuit',
+          },
+        ],
+        registration: {
+          id: 'seminar-registration',
+          eyebrow: 'Seminar Dosen',
+          title: 'Daftar',
+          description: 'Form pendaftaran.',
+          fields: [
+            { id: 'fullName', label: 'Nama', placeholder: 'Nama lengkap' },
+          ],
+          submitLabel: 'Daftar',
+        },
+      },
+    },
   }),
 };
 
@@ -496,11 +642,16 @@ export function parseBlocksForRead(input: unknown): ReadBlocksResult {
     });
   });
 
-  if (blocks.length > 0 && !blocks.some((block) => block.type === 'hero')) {
+  if (
+    blocks.length > 0 &&
+    !blocks.some(
+      (block) => block.type === 'hero' || block.type === 'seminarDosen',
+    )
+  ) {
     invalid.push({
       index: -1,
       type: null,
-      reason: 'halaman tidak punya blok hero, sehingga tidak punya <h1>',
+      reason: 'halaman tidak punya blok pembuka, sehingga tidak punya <h1>',
     });
   }
 
