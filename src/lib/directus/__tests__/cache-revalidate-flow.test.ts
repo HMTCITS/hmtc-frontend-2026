@@ -11,24 +11,30 @@ const runScriptSource = readFileSync(runScriptPath, 'utf8');
 
 function runScriptWithSecret(
   secret: string,
-  trigger: { keys: (string | number)[] },
+  trigger: {
+    collection?: string;
+    key?: string | number;
+    keys?: (string | number)[];
+  },
 ) {
-  const source = runScriptSource.replace(
-    "var SECRET = 'REPLACE_WITH_SHARED_RANDOM_SECRET';",
-    `var SECRET = ${JSON.stringify(secret)};`,
-  );
   const sandboxModule: {
     exports:
-      | ((data: { $trigger: typeof trigger }) => {
+      | ((data: {
+          $trigger: typeof trigger;
+          $env: { CMS_REVALIDATE_SECRET: string };
+        }) => {
           body: string;
           signature: string;
         })
       | null;
   } = { exports: null };
 
-  runInNewContext(source, { module: sandboxModule });
+  runInNewContext(runScriptSource, { module: sandboxModule });
 
-  return sandboxModule.exports!({ $trigger: trigger });
+  return sandboxModule.exports!({
+    $trigger: { collection: 'cms_pages', ...trigger },
+    $env: { CMS_REVALIDATE_SECRET: secret },
+  });
 }
 
 describe('Directus cache revalidation Flow signer', () => {
@@ -73,6 +79,35 @@ describe('Directus cache revalidation Flow signer', () => {
     });
   });
 
+  it('normalizes the singular create key to the request keys array', () => {
+    const secret = 'local-test-secret';
+    const key = '00000000-0000-4000-8000-000000000001';
+    const result = runScriptWithSecret(secret, { key });
+    const expectedBody = JSON.stringify({
+      collection: 'cms_pages',
+      keys: [key],
+    });
+
+    expect(result).toEqual({
+      body: expectedBody,
+      signature: createHmac('sha256', secret)
+        .update(expectedBody, 'utf8')
+        .digest('hex'),
+    });
+  });
+
+  it('uses the trigger collection for redirect cache invalidation', () => {
+    const result = runScriptWithSecret('local-test-secret', {
+      collection: 'cms_page_redirects',
+      keys: [1],
+    });
+
+    expect(JSON.parse(result.body)).toEqual({
+      collection: 'cms_page_redirects',
+      keys: [1],
+    });
+  });
+
   it('accepts exactly 100 keys', () => {
     const keys = Array.from({ length: 100 }, (_, index) => index + 1);
     const result = runScriptWithSecret('local-test-secret', { keys });
@@ -84,13 +119,22 @@ describe('Directus cache revalidation Flow signer', () => {
     const keys = Array.from({ length: 101 }, (_, index) => index + 1);
 
     expect(() => runScriptWithSecret('local-test-secret', { keys })).toThrow(
-      'Expected 1–100 UUID or integer keys in $trigger.keys',
+      'Expected 1–100 UUID or integer keys in $trigger.key(s)',
     );
   });
 
   it('rejects an empty key list before sending an invalid webhook', () => {
     expect(() =>
       runScriptWithSecret('local-test-secret', { keys: [] }),
-    ).toThrow('Expected 1–100 UUID or integer keys in $trigger.keys');
+    ).toThrow('Expected 1–100 UUID or integer keys in $trigger.key(s)');
+  });
+
+  it('rejects collections outside the supported cache contract', () => {
+    expect(() =>
+      runScriptWithSecret('local-test-secret', {
+        collection: 'directus_users',
+        keys: [1],
+      }),
+    ).toThrow('Unexpected collection in Directus event');
   });
 });

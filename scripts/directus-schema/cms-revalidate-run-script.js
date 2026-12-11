@@ -5,13 +5,26 @@
  * self-contained HMAC-SHA256 implementation over ASCII JSON (the contract's
  * collection names, UUIDs, and integer IDs are ASCII).
  *
- * Set COLLECTION and SECRET separately in each Flow. Never commit the real
- * secret or export an active Flow containing it.
+ * Set CMS_REVALIDATE_SECRET on the Directus container and allow-list it with
+ * FLOWS_ENV_ALLOW_LIST. The script is identical in every Flow.
  */
 module.exports = function (data) {
-  var COLLECTION = 'cms_pages';
-  var SECRET = 'REPLACE_WITH_SHARED_RANDOM_SECRET';
-  var keys = data.$trigger.keys;
+  var trigger = data.$trigger || {};
+  var collection = trigger.collection;
+  var secret = data.$env && data.$env.CMS_REVALIDATE_SECRET;
+  var keys = Array.isArray(trigger.keys)
+    ? trigger.keys
+    : trigger.key !== undefined
+      ? [trigger.key]
+      : [];
+
+  if (
+    collection !== 'cms_pages' &&
+    collection !== 'cms_page_redirects' &&
+    collection !== 'cms_site_settings'
+  ) {
+    throw new Error('Unexpected collection in Directus event');
+  }
 
   if (
     !Array.isArray(keys) ||
@@ -27,14 +40,14 @@ module.exports = function (data) {
       );
     })
   ) {
-    throw new Error('Expected 1–100 UUID or integer keys in $trigger.keys');
+    throw new Error('Expected 1–100 UUID or integer keys in $trigger.key(s)');
   }
-  if (SECRET === 'REPLACE_WITH_SHARED_RANDOM_SECRET') {
-    throw new Error('Set the shared CMS_REVALIDATE_SECRET in this Flow');
+  if (typeof secret !== 'string' || secret.length === 0) {
+    throw new Error('CMS_REVALIDATE_SECRET is not available in Flow $env');
   }
 
-  var body = JSON.stringify({ collection: COLLECTION, keys: keys });
-  return { body: body, signature: hmacSha256(body, SECRET) };
+  var body = JSON.stringify({ collection: collection, keys: keys });
+  return { body: body, signature: hmacSha256(body, secret) };
 
   function asciiBytes(value) {
     var bytes = [];
