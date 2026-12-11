@@ -23,6 +23,9 @@ import {
 import Link from 'next/link';
 import type { ComponentType, ReactNode } from 'react';
 
+import SeminarEventTemplate, {
+  type SeminarEventContent,
+} from '@/components/seminar/SeminarEventTemplate';
 import Typography from '@/components/Typography';
 import { cn } from '@/lib/utils';
 
@@ -462,6 +465,33 @@ function DividerRenderer({ block }: { block: BlockOf<'divider'> }) {
   );
 }
 
+function SeminarDosenRenderer({
+  block,
+  context,
+}: {
+  block: BlockOf<'seminarDosen'>;
+  context: BlockRenderContext;
+}) {
+  const { content } = block.props;
+  const pageContent: SeminarEventContent = {
+    ...content,
+    heroImage: {
+      src: context.resolveAssetUrl(content.heroImage.asset),
+      alt: content.heroImage.alt,
+    },
+    speaker: {
+      ...content.speaker,
+      imageSrc: context.resolveAssetUrl(content.speaker.image.asset),
+    },
+    registration: {
+      ...content.registration,
+      apiEndpoint: '/api/seminar-dosen',
+    },
+  };
+
+  return <SeminarEventTemplate content={pageContent} showFooter={false} />;
+}
+
 type RendererFor<T extends BlockType> = ComponentType<{
   block: BlockOf<T>;
   context: BlockRenderContext;
@@ -478,6 +508,7 @@ export const BLOCK_RENDERERS = {
   gallery: GalleryRenderer,
   cta: CtaRenderer,
   divider: DividerRenderer,
+  seminarDosen: SeminarDosenRenderer,
 } satisfies { [T in BlockType]: RendererFor<T> };
 
 function UnknownBlock({ type }: { type: string }) {

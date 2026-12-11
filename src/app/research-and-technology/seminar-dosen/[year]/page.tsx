@@ -1,24 +1,40 @@
-import { getProkerEditionYears, PROKER_BASE_PATHS } from '@/lib/config';
+import { notFound } from 'next/navigation';
 
-import PageContent from '../PageContent';
+import CmsBlocks from '@/components/cms/CmsBlocks';
+import Footer from '@/layouts/Footer';
+import { getPublishedPage } from '@/lib/directus/public-pages';
 
-const PROKER_BASE_PATH = PROKER_BASE_PATHS.seminarDosen;
+const DEPARTMENT_SLUG = 'research-and-technology';
+const PROKER_SLUG = 'seminar-dosen';
 
-/**
- * Reject any year that is not a published edition.
- *
- * Hardcoded editions use router-level validation via `dynamicParams = false`.
- * CMS editions can instead call `notFound()` before the first response flush.
- */
-export const dynamicParams = false;
+export const dynamicParams = true;
 
-/** Pre-render every published edition of this proker. */
-export function generateStaticParams() {
-  return getProkerEditionYears(PROKER_BASE_PATH).map((year) => ({
-    year: String(year),
-  }));
+export async function generateStaticParams() {
+  return [];
 }
 
-export default function SeminarDosenYearPage() {
-  return <PageContent />;
+export default async function SeminarDosenYearPage({
+  params,
+}: {
+  params: Promise<{ year: string }>;
+}) {
+  const resolvedParams = await params;
+  const yearNum = Number(resolvedParams.year);
+
+  if (isNaN(yearNum)) {
+    notFound();
+  }
+
+  const page = await getPublishedPage(DEPARTMENT_SLUG, PROKER_SLUG, yearNum);
+
+  if (!page) {
+    notFound();
+  }
+
+  return (
+    <main className='flex min-h-screen flex-col bg-white'>
+      <CmsBlocks blocks={page.blocks} />
+      <Footer />
+    </main>
+  );
 }

@@ -128,6 +128,7 @@ All blocks are version `1`. The union is exhaustive: `blockSchema` is a `z.discr
 | `gallery`      | Photo grid or masonry wall                      | `layout`, `images[]` of `{ asset, alt, caption? }`                              | max 24 images, alt required, caption 160                     |
 | `cta`          | Closing call to action                          | `heading`, `action { label, href }`, `tone`                                     | heading 120, label 40, href 2048                             |
 | `divider`      | Vertical rhythm between sections                | `spacing`                                                                       | `sm` \| `md` \| `lg`                                         |
+| `seminarDosen` | Bespoke Seminar Dosen layout and registration   | `content` (speaker, event details, topics, registration)                        | One per page; image assets use Directus UUIDs                |
 
 Enumerations, exactly as defined:
 
@@ -136,6 +137,8 @@ Enumerations, exactly as defined:
 - `gallery.layout`: `grid` | `masonry`
 - `cta.tone`: `accent` | `neutral`
 - `divider.spacing`: `sm` | `md` | `lg`
+- `seminarDosen.topics[].iconKey`: `brainCircuit` | `cog` | `refreshCcw` | `gamepad2` | `glasses` | `bookOpen`
+- `seminarDosen.registration.fields[].type`: `input` | `select`
 
 Common fields:
 
@@ -143,7 +146,7 @@ Common fields:
 - `version`: currently the literal `1` for every block type.
 - `props`: a strict object. Unknown keys are an error.
 
-Adding a block starts in three places, in this order: the Zod object, `BLOCK_TYPES`, and `BLOCK_RENDERERS`.
+Adding a block starts in the Zod object, `BLOCK_TYPES`, `BLOCK_RENDERERS`, and the dashboard `BLOCK_FORMS` registry. `seminarDosen` is a sanctioned page-specific exception: its registration endpoint is fixed to `/api/seminar-dosen`, and its payload is validated as a strict nested schema. This block counts as the page's single `<h1>` block in place of `hero`.
 
 ---
 
@@ -154,11 +157,11 @@ Validation runs at three strengths. They are not duplication: each one protects 
 ### 5.1 Structural (every block, always)
 
 - Strict objects. Unknown keys are rejected rather than stripped, so a typo such as `titel` fails loudly instead of silently producing an empty heading.
-- `type` must be one of the seven known values.
+- `type` must be one of the known values in `BLOCK_TYPES`.
 - `version` must match the block's declared version.
 - `id` must match `[A-Za-z0-9_-]{1,64}`.
 - Assets are Directus **uuids**, never `/images/...` paths. This prevents content that breaks the moment the asset moves.
-- `href` allowlist: an internal path (`/...` but not `//host`), `https://`, or `mailto:`. `javascript:` and `data:` are rejected.
+- `href` allowlist: an internal path (`/...` but not `//host`), same-page anchor (`#id`), `https://`, or `mailto:`. `javascript:` and `data:` are rejected.
 - `gallery.images[].alt` is required. The renderer must never invent alt text.
 
 ### 5.2 Write time
