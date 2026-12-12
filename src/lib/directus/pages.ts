@@ -718,7 +718,17 @@ async function patchStatus(
   }
 }
 
-/** `actor` is filled by the Directus preset (`$CURRENT_USER`) — never sent. */
+/**
+ * Record a workflow event.
+ *
+ * For members, `actor` is filled by the Directus preset (`$CURRENT_USER`) and
+ * is not in the policy's writable fields, so it cannot be forged — it is
+ * never sent. Directus admins bypass permissions, presets included, so for
+ * them the preset never fires and `actor` would be stored as NULL. An
+ * unattributed `submitted` event makes the page unpublishable by anyone
+ * (self-approval fails closed), so for an admin the verified session user is
+ * sent explicitly.
+ */
 async function createReviewEvent(
   session: CmsSession,
   pageId: string,
@@ -735,6 +745,7 @@ async function createReviewEvent(
       from_status: from,
       to_status: to,
       comment,
+      ...(session.user.isAdmin ? { actor: session.user.id } : {}),
     },
   });
 }
