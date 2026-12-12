@@ -1097,6 +1097,8 @@ export async function publishPage(
 
 /* ---------------------------------------------- Revisions: list + restore (B8) */
 
+const REVISION_NOT_FOUND_MESSAGE = 'Revisi tidak ditemukan.';
+
 const revisionRowSchema = z.object({
   id: z.uuid(),
   revision_number: z.number().int().positive(),
@@ -1151,10 +1153,18 @@ export async function listRevisions(
 /**
  * Restore (C8): copy a snapshot's blocks into the working copy as a draft.
  *
- * Only `cms_pages.blocks` is written — `published_revision` is untouched, so a
- * live page keeps serving its published revision until it is published again.
- * History is append-only: the restore itself writes no review event, and later
- * history stays intact (the snapshot row is immutable by trigger).
+ * The working copy gets the snapshot's blocks and `nextStatus('restore')`
+ * (`draft`), so a restored page — including a `published` or `archived` one —
+ * can be submitted for review again. `published_revision` is never written, so
+ * a live page keeps serving its published revision until it is published
+ * again. History is append-only: the restore itself writes no review event,
+ * and later history stays intact (the snapshot row is immutable by trigger).
+ *
+ * Throws `not_found` when the revision does not exist, is hidden, or belongs
+ * to another page — the department-scoped read policy alone would let an
+ * editor pull blocks from a sibling page. Throws `stale_write` when
+ * `expectedUpdatedAt` no longer matches; as in `savePage`, the check is
+ * repeated inside the write itself.
  */
 export async function restoreRevision(
   session: CmsSession,
@@ -1162,26 +1172,35 @@ export async function restoreRevision(
   revisionId: string,
   input: CmsRequestBody<'restoreRevision'>,
 ): Promise<PageDetail> {
-  const { page } = await readPage(session, id);
+  const page = await getPageDetail(session, id);
+  assertAuthorized(session.user, 'restore', page);
+  assertFresh(page, input.expectedUpdatedAt);
 
   let raw: unknown;
   try {
     raw = await directusAsUser<unknown>(
       session.accessToken,
-      `/items/cms_page_revisions/${encodeURIComponent(revisionId)}`,
+      `/items/cms_page_revisions/${encodeURIComponent(revisionId)}?${query({
+        fields: 'id,page,blocks',
+      })}`,
     );
   } catch (error) {
     if (isHidden(error)) {
-      throw new CmsError('not_found', 'Revisi tidak ditemukan.');
+      throw new CmsError('not_found', REVISION_NOT_FOUND_MESSAGE);
     }
     throw error;
   }
 
   const revision = parseRow(
-    itemSchema(revisionRowSchema.extend({ blocks: z.unknown() })),
+    itemSchema(z.object({ id: z.uuid(), page: z.uuid(), blocks: z.unknown() })),
     raw,
     'cms_page_revisions item',
   ).data;
+
+  // A revision of another page is as invisible as one that does not exist.
+  if (revision.page !== page.id) {
+    throw new CmsError('not_found', REVISION_NOT_FOUND_MESSAGE);
+  }
 
   // parseBlocksForWrite validates the snapshot against the CURRENT registry;
   // a snapshot older than the schema is migrated on read (blocks.ts) or
@@ -1189,27 +1208,45 @@ export async function restoreRevision(
   // failure to save time.
   const blocks = parseBlocksForWrite(revision.blocks ?? [], 'draft');
 
-  if (page.updatedAt !== input.expectedUpdatedAt) {
-    throw new CmsError('stale_write', STALE_WRITE_MESSAGE);
-  }
+  const body: Record<string, unknown> = { blocks };
+  const to = nextStatus('restore', page.status);
+  if (to !== page.status) body.status = to;
 
+  // Same update-by-query as savePage: the freshness check and the write are
+  // one operation, so a save that lands after our read is not overwritten.
+  let patched: unknown;
   try {
-    await directusAsUser(
+    patched = await directusAsUser<unknown>(
       session.accessToken,
-      `/items/cms_pages/${encodeURIComponent(id)}`,
+      `/items/cms_pages?${query({ fields: 'id' })}`,
       {
         method: 'PATCH',
-        body: { blocks },
+        body: {
+          query: {
+            filter: unchangedSinceFilter(id, input.expectedUpdatedAt),
+          },
+          data: body,
+        },
       },
     );
   } catch (error) {
+    // The update policy pins restorable statuses: a rejection means the row
+    // left one after our read (e.g. it was submitted for review meanwhile).
     if (error instanceof DirectusRequestError && error.code === 'forbidden') {
       throw new CmsError(
         'invalid_transition',
-        'Restore tidak tersedia pada status halaman saat ini.',
+        DENIAL_MESSAGE.invalid_transition,
       );
     }
     throw error;
+  }
+  const updated = parseRow(
+    listSchema(z.object({ id: z.uuid() })),
+    patched,
+    'cms_pages restore',
+  ).data;
+  if (updated.length === 0) {
+    throw new CmsError('stale_write', STALE_WRITE_MESSAGE);
   }
 
   return getPageDetail(session, id);

@@ -57,6 +57,8 @@ const BLUECAMP = 'faf07ffb-76be-4a4f-b897-4e970dc99e00';
 const PAGE_ID = '5f0a2f52-9c6e-4c31-9d47-1a2b3c4d5e02';
 const LIVE_REV = '6a0b3c63-0d7f-4d42-8e58-2b3c4d5e6f03';
 const OLD_REV = '6a0b3c63-0d7f-4d42-8e58-2b3c4d5e6f01';
+const SIBLING_PAGE_ID = '5f0a2f52-9c6e-4c31-9d47-1a2b3c4d5e07';
+const SIBLING_REV = '6a0b3c63-0d7f-4d42-8e58-2b3c4d5e6f07';
 
 type Membership = { role: string; deptId: string; deptSlug: string };
 let memberships: Membership[];
@@ -106,6 +108,7 @@ const reviewEvents = () => [
 const REVISION_ROWS: Array<Record<string, unknown>> = [
   {
     id: LIVE_REV,
+    page: PAGE_ID,
     revision_number: 3,
     title: 'Bluecamp 2026',
     author: OTHER_USER_ID,
@@ -115,6 +118,7 @@ const REVISION_ROWS: Array<Record<string, unknown>> = [
   },
   {
     id: OLD_REV,
+    page: PAGE_ID,
     revision_number: 1,
     title: 'Bluecamp 2026',
     author: USER_ID,
@@ -124,7 +128,48 @@ const REVISION_ROWS: Array<Record<string, unknown>> = [
   },
 ];
 
+// Same department, different page: readable under the department policy.
+const SIBLING_REVISION_ROW: Record<string, unknown> = {
+  id: SIBLING_REV,
+  page: SIBLING_PAGE_ID,
+  revision_number: 2,
+  title: 'Halaman lain',
+  author: USER_ID,
+  change_note: null,
+  date_created: '2026-11-06T08:00:00.000Z',
+  blocks: [validHero('Konten halaman lain')],
+};
+
 /* ------------------------------------------------------- Fetch routing */
+
+/**
+ * ISO timestamp → microseconds since epoch. Postgres keeps microseconds, which
+ * `Date` would drop, so the digits after the milliseconds are added back.
+ */
+function micros(value: string): number {
+  const match = /^(.*\.\d{3})(\d*)Z$/.exec(value);
+  if (!match) return Date.parse(value) * 1000;
+  const extra = (match[2] + '000').slice(0, 3);
+  return Date.parse(`${match[1]}Z`) * 1000 + Number(extra);
+}
+
+/** Evaluates the subset of Directus filter operators `restoreRevision` sends. */
+function matches(row: Record<string, unknown>, filter: unknown): boolean {
+  const f = filter as Record<string, unknown>;
+  if (Array.isArray(f._and)) return f._and.every((x) => matches(row, x));
+  if (Array.isArray(f._or)) return f._or.some((x) => matches(row, x));
+  return Object.entries(f).every(([field, ops]) => {
+    const value = row[field];
+    return Object.entries(ops as Record<string, unknown>).every(([op, arg]) => {
+      if (op === '_null') return (value === null) === arg;
+      if (op === '_eq') return value === arg;
+      if (value === null || typeof value !== 'string') return false;
+      if (op === '_gte') return micros(value) >= micros(String(arg));
+      if (op === '_lt') return micros(value) < micros(String(arg));
+      throw new Error(`unsupported filter operator: ${op}`);
+    });
+  });
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -155,7 +200,13 @@ const fetchMock = jest.fn(async (input: string, init: RequestInit = {}) => {
 });
 
 const callsTo = (key: string) => fetchCalls.filter((c) => c.key === key);
-const pagePatchCalls = () => callsTo(`PATCH /items/cms_pages/${PAGE_ID}`);
+const pagePatchCalls = () => callsTo('PATCH /items/cms_pages');
+const patchData = () =>
+  (
+    JSON.parse(String(pagePatchCalls()[0]?.init.body)) as {
+      data: Record<string, unknown>;
+    }
+  ).data;
 
 function defaultRoutes(): Record<string, Handler> {
   return {
@@ -190,27 +241,21 @@ function defaultRoutes(): Record<string, Handler> {
       json({ data: REVISION_ROWS[0] }),
     [`GET /items/cms_page_revisions/${OLD_REV}`]: () =>
       json({ data: REVISION_ROWS[1] }),
-    [`GET /items/cms_page_revisions/${'6a0b3c63-0d7f-4d42-8e58-2b3c4d5e6f09'}`]:
-      () =>
-        json(
-          {
-            errors: [
-              { message: 'no access', extensions: { code: 'FORBIDDEN' } },
-            ],
-          },
-          403,
-        ),
-    [`PATCH /items/cms_pages/${PAGE_ID}`]: (call) => {
-      const body = JSON.parse(String(call.init.body)) as Record<
-        string,
-        unknown
-      >;
+    [`GET /items/cms_page_revisions/${SIBLING_REV}`]: () =>
+      json({ data: SIBLING_REVISION_ROW }),
+    // Update by query: only a row that still matches the filter is written.
+    'PATCH /items/cms_pages': (call) => {
+      const { query, data } = JSON.parse(String(call.init.body)) as {
+        query: { filter: unknown };
+        data: Record<string, unknown>;
+      };
+      if (!matches(currentRow, query.filter)) return json({ data: [] });
       currentRow = {
         ...currentRow,
-        ...body,
+        ...data,
         date_updated: '2026-11-11T08:00:00.000Z',
       };
-      return json({ data: { id: PAGE_ID } });
+      return json({ data: [{ id: PAGE_ID }] });
     },
   };
 }
@@ -323,7 +368,7 @@ describe('GET /api/cms/pages/:id/revisions', () => {
 /* ------------------------------------------------------------- Restore */
 
 describe('POST /api/cms/pages/:id/revisions/:revisionId/restore', () => {
-  it('copies the snapshot into the working copy without touching the live pointer', async () => {
+  it('copies the snapshot into the working copy as a draft without touching the live pointer', async () => {
     const res = await restoreRequest(PAGE_ID, OLD_REV);
 
     expect(res.status).toBe(200);
@@ -338,22 +383,44 @@ describe('POST /api/cms/pages/:id/revisions/:revisionId/restore', () => {
 
     // Working copy now carries the restored content…
     expect(body.page.blocks[0]?.props.title).toBe('Bluecamp (edisi lama)');
-    // …and the live page is untouched (C8: never publishes).
-    expect(body.page.status).toBe('published');
+    // …as a draft (nextStatus('restore')), so it can be submitted again…
+    expect(body.page.status).toBe('draft');
+    // …while the live page is untouched (C8: never publishes).
     expect(body.page.isLive).toBe(true);
     expect(body.page.publishedRevisionId).toBe(LIVE_REV);
 
-    const patch = JSON.parse(String(pagePatchCalls()[0]?.init.body)) as {
+    const patch = patchData() as {
       blocks?: Array<{ props: { title: string } }>;
-      published_revision?: unknown;
       status?: unknown;
     };
     // createBlock mints a fresh id per call, so compare content, not identity.
     expect(patch.blocks?.map((b) => b.props.title)).toEqual([
       'Bluecamp (edisi lama)',
     ]);
+    expect(patch.status).toBe('draft');
     expect(patch).not.toHaveProperty('published_revision');
-    expect(patch).not.toHaveProperty('status');
+    // Restore writes no review event.
+    expect(callsTo('POST /items/cms_review_events')).toHaveLength(0);
+  });
+
+  it('moves an archived page back to draft', async () => {
+    currentRow = pageRow({ status: 'archived', published_revision: null });
+
+    const res = await restoreRequest(PAGE_ID, OLD_REV);
+    const body = (await res.json()) as { page: { status: string } };
+
+    expect(res.status).toBe(200);
+    expect(body.page.status).toBe('draft');
+    expect(patchData().status).toBe('draft');
+  });
+
+  it('leaves the status field out when the page is already a draft', async () => {
+    currentRow = pageRow({ status: 'draft' });
+
+    const res = await restoreRequest(PAGE_ID, OLD_REV);
+
+    expect(res.status).toBe(200);
+    expect(patchData()).not.toHaveProperty('status');
   });
 
   it('rejects a stale expectedUpdatedAt with 409 stale_write', async () => {
@@ -367,7 +434,72 @@ describe('POST /api/cms/pages/:id/revisions/:revisionId/restore', () => {
     expect(pagePatchCalls()).toHaveLength(0);
   });
 
-  it('hides a revision of another page as 404', async () => {
+  it('does not overwrite a save that lands between the read and the write', async () => {
+    const base = defaultRoutes();
+    routes = {
+      ...base,
+      // A concurrent save bumps date_updated after assertFresh passed.
+      [`GET /items/cms_page_revisions/${OLD_REV}`]: (call) => {
+        currentRow = {
+          ...currentRow,
+          date_updated: '2026-11-10T09:00:00.000Z',
+        };
+        return base[`GET /items/cms_page_revisions/${OLD_REV}`]!(call);
+      },
+    };
+
+    const res = await restoreRequest(PAGE_ID, OLD_REV);
+    const body = (await res.json()) as { error: { code: string } };
+
+    expect(res.status).toBe(409);
+    expect(body.error.code).toBe('stale_write');
+    expect(pagePatchCalls()).toHaveLength(1);
+    const blocks = currentRow.blocks as Array<{ props: { title: string } }>;
+    expect(blocks.map((b) => b.props.title)).toEqual([
+      'Bluecamp 2026 (working copy)',
+    ]);
+  });
+
+  it('rejects a readable revision of another page as 404', async () => {
+    const res = await restoreRequest(PAGE_ID, SIBLING_REV);
+    const body = (await res.json()) as { error: { code: string } };
+
+    expect(res.status).toBe(404);
+    expect(body.error.code).toBe('not_found');
+    expect(pagePatchCalls()).toHaveLength(0);
+  });
+
+  it('rejects a reviewer with 403 forbidden', async () => {
+    memberships = [
+      {
+        role: 'reviewer',
+        deptId: RT_DEPT,
+        deptSlug: 'research-and-technology',
+      },
+    ];
+
+    const res = await restoreRequest(PAGE_ID, OLD_REV);
+    const body = (await res.json()) as { error: { code: string } };
+
+    expect(res.status).toBe(403);
+    expect(body.error.code).toBe('forbidden');
+    expect(pagePatchCalls()).toHaveLength(0);
+  });
+
+  it('rejects restore of an in_review page, even for an admin', async () => {
+    isAdmin = true;
+    memberships = [];
+    currentRow = pageRow({ status: 'in_review' });
+
+    const res = await restoreRequest(PAGE_ID, OLD_REV);
+    const body = (await res.json()) as { error: { code: string } };
+
+    expect(res.status).toBe(409);
+    expect(body.error.code).toBe('invalid_transition');
+    expect(pagePatchCalls()).toHaveLength(0);
+  });
+
+  it('hides a revision Directus does not let us read as 404', async () => {
     routes = {
       ...defaultRoutes(),
       [`GET /items/cms_page_revisions/${OLD_REV}`]: () =>
@@ -413,7 +545,7 @@ describe('POST /api/cms/pages/:id/revisions/:revisionId/restore', () => {
   it('maps a Directus policy rejection to 409 invalid_transition', async () => {
     routes = {
       ...defaultRoutes(),
-      [`PATCH /items/cms_pages/${PAGE_ID}`]: () =>
+      'PATCH /items/cms_pages': () =>
         json(
           {
             errors: [
