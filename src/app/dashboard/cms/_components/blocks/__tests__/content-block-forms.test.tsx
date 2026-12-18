@@ -8,8 +8,9 @@
 
 import '@testing-library/jest-dom';
 
-import { fireEvent, render, screen } from '@testing-library/react';
-import { type ComponentType, useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { type ComponentType, type ReactNode, useState } from 'react';
 
 import {
   BLOCK_LIMITS,
@@ -18,7 +19,6 @@ import {
   createBlock,
 } from '@/lib/directus/blocks';
 
-import { MOCK_ASSETS } from '../asset-picker';
 import type { BlockFormProps } from '../block-form-utils';
 import { CtaBlockForm } from '../cta-block-form';
 import { DividerBlockForm } from '../divider-block-form';
@@ -47,13 +47,70 @@ function renderForm<T extends BlockType>(
     );
   }
 
-  render(<Harness />);
+  render(<Harness />, { wrapper: QueryWrapper });
 
   return {
     onChange,
     latest: () => onChange.mock.calls[onChange.mock.calls.length - 1][0],
   };
 }
+
+/**
+ * The image fields upload through TanStack Query, so every form is mounted
+ * inside a client, the way the editor mounts it.
+ */
+function QueryWrapper({ children }: { children: ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      }),
+  );
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+/** `POST /api/cms/assets` answering with the given ids in turn. */
+function mockUploads(...ids: string[]) {
+  let call = 0;
+  const fn = jest.fn(() => {
+    const id = ids[Math.min(call, ids.length - 1)];
+    call += 1;
+    return Promise.resolve({
+      ok: true,
+      status: 201,
+      json: () =>
+        Promise.resolve({
+          asset: {
+            id,
+            title: 'foto',
+            type: 'image/png',
+            width: 1,
+            height: 1,
+            filesize: 4,
+          },
+        }),
+    });
+  });
+  global.fetch = fn as unknown as typeof fetch;
+  return fn;
+}
+
+const realFetch = global.fetch;
+afterEach(() => {
+  global.fetch = realFetch;
+});
+
+function pngFile(name = 'foto.png'): File {
+  return new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, {
+    type: 'image/png',
+  });
+}
+
+function choose(label: string, files: File[]) {
+  fireEvent.change(screen.getByLabelText(label), { target: { files } });
+}
+
+const UPLOADED = 'd4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4';
 
 function type(control: HTMLElement, text: string) {
   fireEvent.change(control, { target: { value: text } });
@@ -167,7 +224,7 @@ describe('HeroBlockForm', () => {
     expect(field('Deskripsi')).toHaveAccessibleDescription(
       'Maksimal 600 karakter',
     );
-    expect(field('Gambar')).toHaveAccessibleDescription(
+    expect(button('Ganti gambar')).toHaveAccessibleDescription(
       described('Harus uuid aset Directus'),
     );
     expect(field('Teks alternatif gambar')).toHaveAccessibleDescription(
@@ -205,16 +262,34 @@ describe('HeroBlockForm', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('picks an image from the mock library and removes it again', () => {
+  it('uploads an image, previews it and removes it again', async () => {
+    const fetchMock = mockUploads(UPLOADED);
     const { latest } = renderForm(HeroBlockForm, createBlock('hero'));
-    const image = field('Gambar');
 
-    expect(image).toHaveValue('');
-    fireEvent.change(image, { target: { value: MOCK_ASSETS[1].id } });
-    expect(latest().props.image).toBe(MOCK_ASSETS[1].id);
+    expect(screen.getByRole('group', { name: 'Gambar' })).toHaveTextContent(
+      'Belum ada gambar',
+    );
+    choose('Pilih file gambar', [pngFile()]);
 
-    fireEvent.change(image, { target: { value: '' } });
+    await waitFor(() => expect(latest().props.image).toBe(UPLOADED));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('img', { name: 'Pratinjau gambar' }),
+    ).toHaveAttribute('src', expect.stringMatching(`/assets/${UPLOADED}$`));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hapus gambar' }));
     expect(latest().props).not.toHaveProperty('image');
+  });
+
+  it('keeps what was typed while the image was uploading', async () => {
+    mockUploads(UPLOADED);
+    const { latest } = renderForm(HeroBlockForm, createBlock('hero'));
+
+    choose('Pilih file gambar', [pngFile()]);
+    type(field('Judul'), 'Diketik saat upload');
+
+    await waitFor(() => expect(latest().props.image).toBe(UPLOADED));
+    expect(latest().props.title).toBe('Diketik saat upload');
   });
 
   it('locks every control when disabled', () => {
@@ -234,7 +309,7 @@ describe('HeroBlockForm', () => {
     const controls = [
       ...screen.getAllByRole('textbox'),
       ...screen.getAllByRole('radio'),
-      screen.getByRole('combobox', { name: 'Gambar' }),
+      screen.getByRole('button', { name: 'Unggah gambar' }),
       screen.getByRole('switch', { name: 'Tampilkan tombol' }),
     ];
     expect(controls).toHaveLength(10);

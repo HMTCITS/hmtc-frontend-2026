@@ -8,8 +8,15 @@
 
 import '@testing-library/jest-dom';
 
-import { fireEvent, render, screen } from '@testing-library/react';
-import { type ComponentType, useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { type ComponentType, type ReactNode, useState } from 'react';
 
 import {
   BLOCK_LIMITS,
@@ -19,7 +26,6 @@ import {
 } from '@/lib/directus/blocks';
 
 import { AgendaBlockForm } from '../agenda-block-form';
-import { DEFAULT_MOCK_ASSET, MOCK_ASSETS } from '../asset-picker';
 import type { BlockFormProps } from '../block-form-utils';
 import { EventDetailsBlockForm } from '../event-details-block-form';
 import { GalleryBlockForm } from '../gallery-block-form';
@@ -47,12 +53,94 @@ function renderForm<T extends BlockType>(
     );
   }
 
-  render(<Harness />);
+  render(<Harness />, { wrapper: QueryWrapper });
 
   return {
     latest: () => onChange.mock.calls[onChange.mock.calls.length - 1][0],
   };
 }
+
+/**
+ * The image fields upload through TanStack Query, so every form is mounted
+ * inside a client, the way the editor mounts it.
+ */
+function QueryWrapper({ children }: { children: ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      }),
+  );
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+/** The answer of `POST /api/cms/assets` for an uploaded file with this id. */
+function uploadResponse(id: string) {
+  return {
+    ok: true,
+    status: 201,
+    json: () =>
+      Promise.resolve({
+        asset: {
+          id,
+          title: 'foto',
+          type: 'image/png',
+          width: 1,
+          height: 1,
+          filesize: 4,
+        },
+      }),
+  };
+}
+
+/** `POST /api/cms/assets` answering with the given ids in turn. */
+function mockUploads(...ids: string[]) {
+  let call = 0;
+  const fn = jest.fn(() => {
+    const id = ids[Math.min(call, ids.length - 1)];
+    call += 1;
+    return Promise.resolve(uploadResponse(id));
+  });
+  global.fetch = fn as unknown as typeof fetch;
+  return fn;
+}
+
+/** One upload that stays in flight until the test calls `finish`. */
+function mockPendingUpload(id: string) {
+  let finish: () => void = () => undefined;
+  const response = new Promise<ReturnType<typeof uploadResponse>>((resolve) => {
+    finish = () => resolve(uploadResponse(id));
+  });
+  const fn = jest.fn(() => response);
+  global.fetch = fn as unknown as typeof fetch;
+  return { fetch: fn, finish: () => finish() };
+}
+
+/**
+ * Runs every pending promise to its end. A test that expects nothing to change
+ * has no message to wait for, so it waits for the work itself to finish.
+ */
+const settle = () =>
+  act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+const realFetch = global.fetch;
+afterEach(() => {
+  global.fetch = realFetch;
+});
+
+function pngFile(name = 'foto.png'): File {
+  return new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, {
+    type: 'image/png',
+  });
+}
+
+function choose(label: string, files: File[]) {
+  fireEvent.change(screen.getByLabelText(label), { target: { files } });
+}
+
+const ASSET_A = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+const ASSET_B = 'b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2';
+const ASSET_C = 'c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3';
 
 /** Focus, type, then leave: what a user does to one field. */
 function fill(control: HTMLElement, text: string) {
@@ -225,22 +313,130 @@ describe('EventDetailsBlockForm', () => {
 });
 
 describe('GalleryBlockForm', () => {
-  it('adds an image with a valid mock asset and edits its alt text', () => {
+  it('adds one row per uploaded file and edits its alt text', async () => {
+    mockUploads(ASSET_A, ASSET_B);
     const { latest } = renderForm(GalleryBlockForm, createBlock('gallery'));
 
-    fireEvent.click(button(/tambah gambar/i));
-    expect(latest().props.images).toEqual([
-      { asset: DEFAULT_MOCK_ASSET, alt: 'Gambar baru' },
+    choose('Pilih file untuk tambah gambar', [
+      pngFile('a.png'),
+      pngFile('b.png'),
     ]);
 
-    fill(field('Teks alternatif'), 'Peserta di aula');
-    fireEvent.change(field('Aset'), { target: { value: MOCK_ASSETS[2].id } });
+    await waitFor(() =>
+      expect(latest().props.images).toEqual([
+        { asset: ASSET_A, alt: 'Gambar baru' },
+        { asset: ASSET_B, alt: 'Gambar baru' },
+      ]),
+    );
+
+    fill(fields('Teks alternatif')[0], 'Peserta di aula');
 
     expect(latest().props.images[0]).toEqual({
-      asset: MOCK_ASSETS[2].id,
+      asset: ASSET_A,
       alt: 'Peserta di aula',
     });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('adds no row before a file is uploaded', () => {
+    renderForm(GalleryBlockForm, createBlock('gallery'));
+
+    fireEvent.click(button('Tambah gambar'));
+
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+  });
+
+  it('replaces the image of one row by uploading another file', async () => {
+    mockUploads(ASSET_C);
+    const { latest } = renderForm(GalleryBlockForm, {
+      ...createBlock('gallery'),
+      props: {
+        layout: 'grid',
+        images: [
+          { asset: ASSET_A, alt: 'Satu' },
+          { asset: ASSET_B, alt: 'Dua' },
+        ],
+      },
+    });
+
+    choose('Pilih file gambar 2', [pngFile()]);
+
+    await waitFor(() =>
+      expect(latest().props.images).toEqual([
+        { asset: ASSET_A, alt: 'Satu' },
+        { asset: ASSET_C, alt: 'Dua' },
+      ]),
+    );
+  });
+
+  it('does not bring back a row deleted while its upload runs', async () => {
+    const upload = mockPendingUpload(ASSET_C);
+    const { latest } = renderForm(GalleryBlockForm, {
+      ...createBlock('gallery'),
+      props: {
+        layout: 'grid',
+        images: [
+          { asset: ASSET_A, alt: 'Satu' },
+          { asset: ASSET_B, alt: 'Dua' },
+        ],
+      },
+    });
+
+    choose('Pilih file gambar 2', [pngFile()]);
+    await waitFor(() => expect(upload.fetch).toHaveBeenCalled());
+
+    fireEvent.click(button('Hapus gambar 2'));
+    fill(field('Teks alternatif'), 'Satu, diubah');
+
+    upload.finish();
+    await settle();
+
+    expect(latest().props.images).toEqual([
+      { asset: ASSET_A, alt: 'Satu, diubah' },
+    ]);
+  });
+
+  it('does not put an upload on another row when the rows move during it', async () => {
+    const upload = mockPendingUpload(ASSET_C);
+    const { latest } = renderForm(GalleryBlockForm, {
+      ...createBlock('gallery'),
+      props: {
+        layout: 'grid',
+        images: [
+          { asset: ASSET_A, alt: 'Satu' },
+          { asset: ASSET_B, alt: 'Dua' },
+        ],
+      },
+    });
+
+    choose('Pilih file gambar 2', [pngFile()]);
+    await waitFor(() => expect(upload.fetch).toHaveBeenCalled());
+
+    fireEvent.click(button('Naikkan gambar 2'));
+    upload.finish();
+
+    expect(
+      await screen.findByText(/berubah selama upload/),
+    ).toBeInTheDocument();
+    expect(latest().props.images).toEqual([
+      { asset: ASSET_B, alt: 'Dua' },
+      { asset: ASSET_A, alt: 'Satu' },
+    ]);
+  });
+
+  it('stops offering uploads once the gallery is full', () => {
+    renderForm(GalleryBlockForm, {
+      ...createBlock('gallery'),
+      props: {
+        layout: 'grid',
+        images: Array.from({ length: BLOCK_LIMITS.galleryImages }, () => ({
+          asset: ASSET_A,
+          alt: 'Foto',
+        })),
+      },
+    });
+
+    expect(button('Tambah gambar')).toBeDisabled();
   });
 
   it('switches the layout', () => {
@@ -251,7 +447,7 @@ describe('GalleryBlockForm', () => {
     expect(latest().props.layout).toBe('masonry');
   });
 
-  it('keeps an unknown asset selectable and flags it with the blocks.ts message', () => {
+  it('keeps an asset that is not a uuid and flags it with the blocks.ts message', () => {
     renderForm(GalleryBlockForm, {
       ...createBlock('gallery'),
       props: {
@@ -260,9 +456,8 @@ describe('GalleryBlockForm', () => {
       },
     });
 
-    expect(field('Aset')).toHaveValue('/images/foo.png');
-    expect(field('Aset')).toHaveAccessibleDescription(
-      'Harus uuid aset Directus',
+    expect(button('Ganti gambar 1')).toHaveAccessibleDescription(
+      expect.stringContaining('Harus uuid aset Directus'),
     );
     expect(field('Teks alternatif')).toHaveAccessibleDescription(
       expect.stringContaining('Alt text wajib diisi'),
@@ -274,7 +469,7 @@ describe('GalleryBlockForm', () => {
       ...createBlock('gallery'),
       props: {
         layout: 'grid',
-        images: [{ asset: DEFAULT_MOCK_ASSET, alt: 'Foto', caption: 'Lama' }],
+        images: [{ asset: ASSET_A, alt: 'Foto', caption: 'Lama' }],
       },
     });
 

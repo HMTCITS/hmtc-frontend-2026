@@ -1,6 +1,7 @@
 'use client';
 
 import { FieldSet } from '@/components/ui/field';
+import type { AssetDto } from '@/lib/cms/dto';
 import {
   BLOCK_LIMITS,
   BLOCK_META,
@@ -8,7 +9,7 @@ import {
   galleryBlock,
 } from '@/lib/directus/blocks';
 
-import { AssetField, DEFAULT_MOCK_ASSET } from './asset-picker';
+import { AssetPicker, AssetUploadButton } from '../assets';
 import { ChoiceField, TextField } from './block-fields';
 import {
   type BlockFormProps,
@@ -48,6 +49,18 @@ export function GalleryBlockForm({
       }),
     });
 
+  // Each uploaded file becomes a row. The alt text is prefilled so the row is
+  // valid until the editor describes the photo, as before.
+  const addImages = (assets: AssetDto[]) =>
+    set({
+      images: [
+        ...props.images,
+        ...assets.map(
+          (asset): GalleryImage => ({ asset: asset.id, alt: 'Gambar baru' }),
+        ),
+      ].slice(0, BLOCK_LIMITS.galleryImages),
+    });
+
   return (
     <FieldSet
       disabled={disabled}
@@ -69,14 +82,16 @@ export function GalleryBlockForm({
 
       <ItemListEditor
         label='Gambar'
-        description='Masih daftar contoh; pemilih dan upload aset menyusul di #227.'
+        description='Pilih satu atau beberapa file sekaligus. JPEG, PNG, WebP, atau AVIF, maksimal 10 MB per file.'
         items={props.images}
         onChange={(images) => set({ images })}
-        // `alt` is prefilled so a new row is valid until the user edits it.
-        createItem={(): GalleryImage => ({
-          asset: DEFAULT_MOCK_ASSET,
-          alt: 'Gambar baru',
-        })}
+        addControl={
+          <AssetUploadButton
+            label='Tambah gambar'
+            remaining={BLOCK_LIMITS.galleryImages - props.images.length}
+            onUploaded={addImages}
+          />
+        }
         itemAriaLabel={(_, index) => `gambar ${index + 1}`}
         max={BLOCK_LIMITS.galleryImages}
         error={form.errorAt('props.images')}
@@ -84,12 +99,15 @@ export function GalleryBlockForm({
         emptyLabel='Belum ada gambar. Halaman tidak bisa dipublikasikan selama blok ini kosong.'
         renderFields={(image, index) => (
           <>
-            <AssetField
+            <AssetPicker
               label='Aset'
+              itemName={`gambar ${index + 1}`}
               value={image.asset}
-              onValueChange={(asset) =>
-                setImage(index, { asset: asset ?? DEFAULT_MOCK_ASSET })
-              }
+              uploadTitle={image.alt}
+              onValueChange={(asset) => {
+                // A gallery image is required; it is replaced, never cleared.
+                if (asset) setImage(index, { asset });
+              }}
               {...form.field(`props.images.${index}.asset`)}
             />
             <TextField
