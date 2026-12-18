@@ -96,6 +96,8 @@ Point the app at it in `.env.local`:
 ```env
 DIRECTUS_URL=http://localhost:8055
 DIRECTUS_READ_TOKEN=local-nextjs-reader-token
+# so the editor's image picker previews uploads from the local Directus
+NEXT_PUBLIC_DIRECTUS_ASSET_URL=http://localhost:8055/assets
 ```
 
 The CMS-specific variables are listed in `.env.example`.

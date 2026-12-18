@@ -11,7 +11,7 @@ import {
   heroBlock,
 } from '@/lib/directus/blocks';
 
-import { AssetField } from './asset-picker';
+import { AssetPicker } from '../assets';
 import { ActionFields, ChoiceField, TextField } from './block-fields';
 import {
   type BlockFormProps,
@@ -70,11 +70,11 @@ export function HeroBlockForm({
         options={ALIGN_LABELS}
         onValueChange={(align) => set({ align })}
       />
-      <AssetField
+      <AssetPicker
         label='Gambar'
         optional
-        hint='Masih daftar contoh; pemilih dan upload aset menyusul di #227.'
         value={props.image ?? undefined}
+        uploadTitle={props.imageAlt ?? props.title}
         onValueChange={(image) => set({ image })}
         {...form.field('props.image')}
       />

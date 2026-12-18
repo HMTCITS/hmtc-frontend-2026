@@ -10,6 +10,7 @@ import { useCmsDepartments } from '@/hooks/api/cms/useCmsDepartments';
 import { useCmsProkers } from '@/hooks/api/cms/useCmsProkers';
 import { useCreatePage } from '@/hooks/api/cms/useCreatePage';
 import { usePages } from '@/hooks/api/cms/usePages';
+import { useUploadAsset } from '@/hooks/api/cms/useUploadAsset';
 import { MOCK_PAGES } from '@/lib/cms/fixtures';
 import { DEFAULT_PAGE_LIST_QUERY } from '@/lib/cms/page-list';
 import { CmsClientError } from '@/lib/cms-client';
@@ -188,5 +189,49 @@ describe('useCreatePage', () => {
       act(() => result.current.mutateAsync(body)),
     ).rejects.toMatchObject({ code: 'duplicate', status: 409 });
     expect(invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe('useUploadAsset', () => {
+  const asset = {
+    id: ID,
+    title: 'Suasana aula',
+    type: 'image/png',
+    width: 1,
+    height: 1,
+    filesize: 4,
+  };
+  const file = () =>
+    new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'aula.png', {
+      type: 'image/png',
+    });
+
+  it('posts the file and title as multipart and returns the asset', async () => {
+    const fetchMock = mockFetch({ asset }, 201);
+    const { wrapper } = setup();
+
+    const { result } = renderHook(() => useUploadAsset(), { wrapper });
+    const response = await act(() =>
+      result.current.mutateAsync({ file: file(), title: '  Suasana aula ' }),
+    );
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/cms/assets');
+    expect(init?.method).toBe('POST');
+    const body = init?.body as FormData;
+    expect((body.get('file') as File).name).toBe('aula.png');
+    expect(body.get('title')).toBe('Suasana aula');
+    expect(response).toEqual({ asset });
+  });
+
+  it('leaves the title out when it is blank', async () => {
+    const fetchMock = mockFetch({ asset }, 201);
+    const { wrapper } = setup();
+
+    const { result } = renderHook(() => useUploadAsset(), { wrapper });
+    await act(() => result.current.mutateAsync({ file: file(), title: ' ' }));
+
+    const body = fetchMock.mock.calls[0][1]?.body as FormData;
+    expect(body.has('title')).toBe(false);
   });
 });
