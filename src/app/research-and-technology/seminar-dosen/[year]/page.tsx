@@ -4,6 +4,8 @@ import CmsBlocks from '@/components/cms/CmsBlocks';
 import Footer from '@/layouts/Footer';
 import { getPublishedPage } from '@/lib/directus/public-pages';
 
+import SeminarDosenFallbackPageContent from '../PageContent';
+
 const DEPARTMENT_SLUG = 'research-and-technology';
 const PROKER_SLUG = 'seminar-dosen';
 
@@ -28,7 +30,7 @@ export default async function SeminarDosenYearPage({
   const page = await getPublishedPage(DEPARTMENT_SLUG, PROKER_SLUG, yearNum);
 
   if (!page) {
-    notFound();
+    return <SeminarDosenFallbackPageContent />;
   }
 
   return (
