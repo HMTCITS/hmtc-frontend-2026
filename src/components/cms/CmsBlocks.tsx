@@ -6,7 +6,7 @@
  */
 import 'server-only';
 
-import { BLOCK_RENDERERS, type BlockRenderContext } from '@/lib/directus/block-renderers';
+import { BlockList, type BlockRenderContext } from '@/lib/directus/block-renderers';
 import { type Block } from '@/lib/directus/blocks';
 
 type CmsBlocksProps = {
@@ -27,28 +27,5 @@ export default function CmsBlocks({ blocks, assetUrlResolver }: CmsBlocksProps) 
     resolveAssetUrl,
   };
 
-  return (
-    <div className='flex flex-col w-full'>
-      {blocks.map((block) => {
-        const Renderer = BLOCK_RENDERERS[block.type] as (props: {
-          block: any;
-          context: BlockRenderContext;
-        }) => React.ReactNode;
-
-        if (!Renderer) {
-          return (
-            <div key={block.id} className='p-4 my-2 border border-red-200 bg-red-50 text-red-700 rounded-lg'>
-              <p className='text-sm font-semibold'>Peringatan CMS: Tipe blok &quot;{block.type}&quot; tidak dikenal.</p>
-            </div>
-          );
-        }
-
-        return (
-          <div key={block.id} className='w-full'>
-            <Renderer block={block} context={context} />
-          </div>
-        );
-      })}
-    </div>
-  );
+  return <BlockList blocks={blocks} context={context} />;
 }
