@@ -1,18 +1,13 @@
 import type { Metadata } from 'next';
 
+import CmsBlocks from '@/components/cms/CmsBlocks';
 import Typography from '@/components/Typography';
-import { BlockList } from '@/lib/directus/block-renderers';
 import { getPreviewRevision } from '@/lib/directus/preview-grants';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
-};
-
-const renderContext = {
-  resolveAssetUrl: (assetId: string) =>
-    `https://directus.hmtc-its.com/assets/${encodeURIComponent(assetId)}`,
 };
 
 function LinkUnavailable() {
@@ -40,13 +35,13 @@ export default async function PreviewPage({
   if (!preview) return <LinkUnavailable />;
 
   return (
-    <main>
+    <>
       <div className='border-b border-black/10 px-6 py-3'>
         <Typography font='satoshi' variant='b4' aria-hidden='true'>
           Pratinjau CMS
         </Typography>
       </div>
-      <BlockList blocks={preview.blocks} context={renderContext} />
-    </main>
+      <CmsBlocks blocks={preview.blocks} />
+    </>
   );
 }
