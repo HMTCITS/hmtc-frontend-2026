@@ -1,11 +1,15 @@
 /**
  * HMTC CMS — Public CmsBlocks renderer component.
  *
- * Takes validated blocks array and renders them using approved block renderers.
+ * Takes validated blocks array and renders them using approved block renderers,
+ * inside the site navbar and footer. The chrome lives here, not in a block, so
+ * every CMS page has it exactly once whatever blocks it is made of.
  * Fully server-compatible and adheres to DESIGN.md constraints.
  */
 import 'server-only';
 
+import Footer from '@/layouts/Footer';
+import NavbarLanding from '@/layouts/NavbarLanding';
 import {
   BlockList,
   type BlockRenderContext,
@@ -36,5 +40,13 @@ export default function CmsBlocks({
     resolveAssetUrl,
   };
 
-  return <BlockList blocks={blocks} context={context} />;
+  return (
+    <>
+      <NavbarLanding isActive />
+      <main className='min-h-screen bg-white'>
+        <BlockList blocks={blocks} context={context} />
+      </main>
+      <Footer />
+    </>
+  );
 }

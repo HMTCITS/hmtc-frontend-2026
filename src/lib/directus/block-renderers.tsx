@@ -489,7 +489,7 @@ function SeminarDosenRenderer({
     },
   };
 
-  return <SeminarEventTemplate content={pageContent} showFooter={true} />;
+  return <SeminarEventTemplate content={pageContent} embedded />;
 }
 
 type RendererFor<T extends BlockType> = ComponentType<{

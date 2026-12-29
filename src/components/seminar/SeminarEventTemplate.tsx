@@ -88,7 +88,11 @@ export type SeminarEventContent = {
 
 type SeminarEventTemplateProps = {
   content: SeminarEventContent;
-  showFooter?: boolean;
+  /**
+   * Render the content only, for a page that brings its own navbar, `<main>`
+   * and footer (CMS pages, see `CmsBlocks`).
+   */
+  embedded?: boolean;
 };
 
 function SpeakerPreview({
@@ -159,9 +163,10 @@ function BenefitCard({ benefit }: { benefit: string }) {
 
 export default function SeminarEventTemplate({
   content,
-  showFooter = true,
+  embedded = false,
 }: SeminarEventTemplateProps) {
   const shouldReduceMotion = useReducedMotion();
+  const Main = embedded ? 'div' : 'main';
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
@@ -170,9 +175,9 @@ export default function SeminarEventTemplate({
 
   return (
     <>
-      <NavbarLanding isActive />
+      {embedded ? null : <NavbarLanding isActive />}
 
-      <main className='bg-white'>
+      <Main className='bg-white'>
         <section className='relative overflow-hidden px-4 py-12 sm:px-8 lg:px-20 lg:py-16'>
           <div className='pointer-events-none absolute inset-0 opacity-40'>
             {/* Background from React Bits */}
@@ -349,9 +354,9 @@ export default function SeminarEventTemplate({
         ) : null}
 
         <SeminarRegistrationForm registration={content.registration} />
-      </main>
+      </Main>
 
-      {showFooter ? <Footer /> : null}
+      {embedded ? null : <Footer />}
     </>
   );
 }
