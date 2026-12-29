@@ -1,5 +1,5 @@
 -- 004 — access policies: nextjs-reader, CMS editor/reviewer/publisher (UP)
--- NOT applied to production yet (separate DevOps task).
+-- Applied to production 2026-12-29.
 --
 -- Target:  Directus 11.1.2, directus_postgres (PostgreSQL 16)
 -- Database: directusdb   User: directuspg

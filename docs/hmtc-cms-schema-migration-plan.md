@@ -1,11 +1,13 @@
 # HMTC CMS — Directus Schema Migration Plan
 
-**Status:** **M1, M2, M3, M5, M6, M7, M8, M10 and M12 applied to production 2026-10-19; M9 applied 2026-11-03 (migration `003`).** M4 is a documented no-op; M11 is superseded by R2 — `003` removes the public read on `cms_pages`.
+**Status:** **M1, M2, M3, M5, M6, M7, M8, M10 and M12 applied to production 2026-10-19; M9 applied 2026-11-03 (migration `003`); access policies applied 2026-12-29 (migrations `004` and `005`).** M4 is a documented no-op; M11 is superseded by R2 — `003` removes the public read on `cms_pages`.
 **Deliverable:** Specification §17 item 2 ("Directus schema migration plan with rollback strategy")
 **Companion:** `docs/hmtc-cms-decisions.md` (**the decision log — read this first**), `docs/hmtc-cms-phase-0-report.md`, `docs/hmtc-cms-implementation-specification.md`, `docs/audits/hmtc-cms-data-fetching-audit.md` (rev. 2)
 **Target:** Directus 11.1.2 at `https://directus.hmtc-its.com`
 **Date:** 2026-10-19
 
+> **Updated 2026-12-29 — `004` and `005` are APPLIED to production.** They add the CMS roles and policies, the department-scope triggers and editor uploads to Public Assets. Preceded by `pg_dump` (`~/directus-backups/pre-004-20261229-225033.sql` on the host), followed by `docker restart directus`. The reader user now has the role `nextjs-reader`, and the older hand-made policy of the same name is deleted (backup: `~/directus-backups/pre-reader-role-20261229-225249.sql`). To undo everything, run the down files in reverse order, then give the reader user a read-only policy again: `004` down leaves it without access.
+>
 > **Updated 2026-11-03 — `003` is APPLIED to production.** It adds `cms_page_revisions`, `cms_preview_grants` and the `cms_pages` revision pointers, enforces M9 with CHECK constraints (vocabularies from R4/R6/R8), and deletes the public read on `cms_pages` (R2). Preceded by `pg_dump` (`~/pre-003.sql` on the host), followed by `docker restart directus`; anonymous `GET /items/cms_pages` now returns 403.
 >
 > **Updated 2026-10-19 — `001` and `002` are APPLIED to production.** See `scripts/directus-schema/`. M1, M2, M3, M5, M6, M7, M8, M10 and M12 are done; **M4 is a no-op; M11 already satisfied; M9 is deferred (N3).** ⚠️ **Operational rule: restart Directus after any DDL executed outside it.** Directus does **not** store `is_unique`/`is_nullable` in `directus_fields` (verified — those columns do not exist), it **introspects** Postgres — but the introspection is **cached in memory**, so out-of-band DDL is invisible until the cache rebuilds. Always `docker restart directus` and re-verify before trusting Studio or the REST API.
@@ -454,20 +456,20 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://directus.hmtc-its.com/items/cm
 
 ---
 
-## 9. Pending — 005 `directus_files` create for CMS editor (task B10)
+## 9. 005 — `directus_files` create for CMS editor (task B10)
 
-**Status: written, not applied to production.** File: `005-access-policies-files.{up,down}.sql`.
+**Status: applied to production 2026-12-29.** File: `005-access-policies-files.{up,down}.sql`.
 
 `POST /api/cms/assets` (task B10) forwards editor uploads to Directus with the
 acting user's token. Migration 004 grants no `directus_files` access at all, so
-Directus rejects every upload with 403 until this migration is applied.
+Directus rejects every upload with 403 without this migration.
 
 | Item       | Value                                                           |
 | ---------- | --------------------------------------------------------------- |
 | Grant      | `directus_files.create` on policy **CMS editor** (`586ae88a-…`) |
 | Constraint | `folder = Public Assets` (`3141e283-…`, fixed by the seed)      |
 | Fields     | `*` — the multipart `file` part is not a row field              |
-| Read side  | none needed; the public policy already covers Public Assets     |
+| Read side  | same folder, so the upload route can read back the new record   |
 
 Apply steps are the standing ones (AGENTS.md §13): `pg_dump` snapshot first,
 apply, then `docker restart directus` (N8). Locally `pnpm directus:setup`
