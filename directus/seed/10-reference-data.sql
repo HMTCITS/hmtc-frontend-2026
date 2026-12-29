@@ -3,7 +3,7 @@
 -- Departments and the "Public Assets" folder use the production IDs so local
 -- data, permission filters and asset references line up with production.
 -- Prokers are development samples for the proker routes in src/lib/config.ts;
--- production has no proker rows yet.
+-- production only has Seminar Dosen, with the same id (since 2026-12-29).
 -- Idempotent: safe to run more than once.
 
 BEGIN;

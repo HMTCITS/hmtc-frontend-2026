@@ -1,5 +1,5 @@
 -- 005 — directus_files create for the CMS editor policy (UP)
--- NOT applied to production yet (DevOps applies per AGENTS.md §13).
+-- Applied to production 2026-12-29.
 --
 -- Target:  Directus 11.1.2, directus_postgres (PostgreSQL 16)
 -- Database: directusdb   User: directuspg
