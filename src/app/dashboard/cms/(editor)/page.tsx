@@ -1,9 +1,9 @@
 import { Suspense } from 'react';
 
 import Typography from '@/components/Typography';
-import { Button } from '@/components/ui/button';
 
 import { CmsLoading } from '../_components/cms-states';
+import { CreatePage } from '../_components/create-page';
 import { PagesList } from '../_components/pages-list';
 import { requireEditorSession } from '../_lib/editor-session';
 
@@ -46,9 +46,7 @@ export default async function CmsPostsAndPagesPage() {
           >
             Daftar halaman
           </Typography>
-          <Button size='sm' type='button' disabled title='Menunggu task editor'>
-            Halaman baru
-          </Button>
+          <CreatePage />
         </div>
 
         <Suspense fallback={<CmsLoading rows={3} />}>

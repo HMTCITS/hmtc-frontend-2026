@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 import Typography from '@/components/Typography';
 import { Button } from '@/components/ui/button';
 import {
@@ -14,20 +16,14 @@ import { CmsEmpty } from './cms-states';
 import { PageStatusBadge } from './page-status-badge';
 
 /**
- * Mock "Posts & Pages" table for the CMS shell (task A8). Presentational only:
- * the real data source and row actions arrive with the editor tasks.
+ * Presentational page table. Page summaries come from the CMS list endpoint.
  */
 export function PagesTable({ pages }: { pages: readonly PageSummary[] }) {
   if (pages.length === 0) {
     return (
       <CmsEmpty
         title='Belum ada halaman'
-        description='Buat halaman pertama untuk satu proker, lalu kirim untuk direview.'
-        action={
-          <Button size='sm' type='button'>
-            Halaman baru
-          </Button>
-        }
+        description='Gunakan tombol Halaman baru untuk membuat draft pertama.'
       />
     );
   }
@@ -120,14 +116,8 @@ export function PagesTable({ pages }: { pages: readonly PageSummary[] }) {
                 </Typography>
               </TableCell>
               <TableCell className='text-right'>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  type='button'
-                  disabled
-                  title='Menunggu task editor halaman'
-                >
-                  Buka
+                <Button variant='outline' size='sm' type='button' asChild>
+                  <Link href={`/dashboard/cms/pages/${page.id}`}>Buka</Link>
                 </Button>
               </TableCell>
             </TableRow>
