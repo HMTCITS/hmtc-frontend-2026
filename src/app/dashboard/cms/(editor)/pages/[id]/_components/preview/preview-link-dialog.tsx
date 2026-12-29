@@ -129,6 +129,13 @@ export function PreviewLinkDialog({ link, onClose }: PreviewLinkDialogProps) {
         ) : null}
 
         <DialogFooter>
+          {link ? (
+            <Button type='button' variant='outline' asChild>
+              <a href={link.url} target='_blank' rel='noopener noreferrer'>
+                Buka di tab baru
+              </a>
+            </Button>
+          ) : null}
           <Button
             type='button'
             variant='outline'

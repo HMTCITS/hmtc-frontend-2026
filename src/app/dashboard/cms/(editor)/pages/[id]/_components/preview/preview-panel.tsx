@@ -48,6 +48,11 @@ export type PreviewPanelProps = {
    * of the page's department. The server enforces the same rule regardless.
    */
   canRevokeOthers?: boolean;
+  /**
+   * Why a link cannot be made right now, e.g. unsaved edits: a link shows the
+   * saved page, not what is on screen. Disables "Buat link preview".
+   */
+  blockedReason?: string;
 };
 
 const STATE_STYLES: Record<GrantState, string> = {
@@ -70,8 +75,10 @@ export function PreviewPanel({
   page,
   currentUserId,
   canRevokeOthers = false,
+  blockedReason,
 }: PreviewPanelProps) {
   const headingId = useId();
+  const blockedId = useId();
   const queryClient = useQueryClient();
   const grants = usePreviewGrants(page.id);
   const create = useCreatePreviewGrant(page.id);
@@ -148,13 +155,26 @@ export function PreviewPanel({
           <Button
             type='button'
             size='sm'
-            disabled={create.isPending}
+            disabled={create.isPending || blockedReason !== undefined}
+            aria-describedby={blockedReason ? blockedId : undefined}
             onClick={createLink}
           >
             {create.isPending ? 'Membuat…' : 'Buat link preview'}
           </Button>
         ) : null}
       </div>
+
+      {canCreate && blockedReason ? (
+        <Typography
+          as='p'
+          id={blockedId}
+          font='satoshi'
+          variant='c1'
+          className='text-muted-foreground'
+        >
+          {blockedReason}
+        </Typography>
+      ) : null}
 
       {canCreate ? <BearerLinkWarning /> : null}
 
