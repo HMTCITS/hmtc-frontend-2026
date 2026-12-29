@@ -363,6 +363,20 @@ describe('POST /api/cms/pages/:id/submit', () => {
     expect(res.status).toBe(200);
   });
 
+  it('records an admin as the actor explicitly', async () => {
+    // Admins bypass Directus presets, so `$CURRENT_USER` would never fire and
+    // the submission would be unattributed — and unpublishable by anyone.
+    isAdmin = true;
+    const res = await submitRequest(PAGE_ID, { expectedUpdatedAt: UPDATED_AT });
+
+    expect(res.status).toBe(200);
+    const eventBody = JSON.parse(String(eventCalls()[0]?.init.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(eventBody.actor).toBe(USER_ID);
+  });
+
   it('rejects a comment over 1000 chars with 422', async () => {
     const res = await submitRequest(PAGE_ID, {
       expectedUpdatedAt: UPDATED_AT,

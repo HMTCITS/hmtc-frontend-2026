@@ -5,6 +5,10 @@ import { type ComponentType, useId, useState } from 'react';
 import type { z } from 'zod';
 
 import {
+  AssetUrlProvider,
+  directusAssetUrl,
+} from '@/app/dashboard/cms/_components/assets';
+import {
   AgendaBlockForm,
   type BlockFormProps,
   CtaBlockForm,
@@ -12,7 +16,6 @@ import {
   EventDetailsBlockForm,
   GalleryBlockForm,
   HeroBlockForm,
-  MOCK_ASSETS,
   RichTextBlockForm,
 } from '@/app/dashboard/cms/_components/blocks';
 import Typography from '@/components/Typography';
@@ -41,15 +44,24 @@ type Preset<T extends DemoType> = {
   block: BlockOf<T>;
 };
 
-/** The schema stores asset uuids, so the demo maps the mock library to a local file. */
-const SAMPLE_IMAGE: string = MOCK_ASSETS[0].id;
-const MOCK_IDS = new Set<string>(MOCK_ASSETS.map((asset) => asset.id));
+/**
+ * The schema stores asset uuids, so the presets use demo uuids that map to a
+ * local file. Any other uuid, such as one uploaded from this page, resolves to
+ * Directus like it does in the editor.
+ */
+const DEMO_ASSETS = [
+  { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', alt: 'Poster acara' },
+  { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', alt: 'Foto kelompok' },
+  { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', alt: 'Dokumentasi' },
+] as const;
+const SAMPLE_IMAGE: string = DEMO_ASSETS[0].id;
+const DEMO_IDS = new Set<string>(DEMO_ASSETS.map((asset) => asset.id));
 
 const context = {
   resolveAssetUrl: (assetId: string) =>
-    MOCK_IDS.has(assetId)
+    DEMO_IDS.has(assetId)
       ? '/images/halamandepan.png'
-      : '/images/not-exist.png',
+      : directusAssetUrl(assetId),
 };
 
 /**
@@ -210,9 +222,9 @@ const GALLERY_PRESETS: readonly Preset<'gallery'>[] = [
       props: {
         heading: 'Dokumentasi',
         layout: 'grid',
-        images: MOCK_ASSETS.map((asset) => ({
+        images: DEMO_ASSETS.map((asset) => ({
           asset: asset.id,
-          alt: asset.label,
+          alt: asset.alt,
         })),
       },
     },
@@ -364,7 +376,10 @@ function FormDemo<T extends DemoType>({
 
       <div className='flex flex-col gap-4 xl:flex-row xl:items-start'>
         <div className='rounded-xl border border-gray-200 bg-white p-4 xl:w-80 xl:shrink-0'>
-          <Form value={block} onChange={update} disabled={readOnly} />
+          {/* The form previews resolve the demo uuids the same way. */}
+          <AssetUrlProvider resolveAssetUrl={context.resolveAssetUrl}>
+            <Form value={block} onChange={update} disabled={readOnly} />
+          </AssetUrlProvider>
         </div>
 
         <div className='min-w-0 flex-1 space-y-4'>
@@ -456,8 +471,10 @@ export default function BlockFormsDemoPage() {
             Tujuh form editor blok dengan data contoh. Setiap form mulai dari
             blockDefaults, divalidasi dengan skema di blocks.ts, dan menampilkan
             error per field. Di sebelahnya ada pratinjau, hasil validasi skema,
-            dan JSON yang dihasilkan form. Tidak ada koneksi ke Directus dan
-            tidak ada yang disimpan.
+            dan JSON yang dihasilkan form. Tidak ada yang disimpan. Hanya upload
+            gambar yang memanggil server (POST /api/cms/assets), jadi perlu
+            login sebagai editor di /dashboard/cms/login dengan Directus lokal
+            yang menyala.
           </Typography>
           <Link
             href='/sandbox/page-builder'

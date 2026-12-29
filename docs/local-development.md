@@ -96,6 +96,8 @@ Point the app at it in `.env.local`:
 ```env
 DIRECTUS_URL=http://localhost:8055
 DIRECTUS_READ_TOKEN=local-nextjs-reader-token
+# so the editor's image picker previews uploads from the local Directus
+NEXT_PUBLIC_DIRECTUS_ASSET_URL=http://localhost:8055/assets
 ```
 
 The CMS-specific variables are listed in `.env.example`.
@@ -110,6 +112,8 @@ pnpm test:integration
 ```
 
 CI runs the same two commands in `.github/workflows/integration.yml` when Directus, CMS or test-config files change. If a migration or seed file breaks `pnpm directus:setup`, that job fails too.
+
+The acceptance tests for spec §12 live in `src/app/api/cms/__integration__/`. They call the real Route Handlers in-process (only `next/headers`, `next/cache` and `server-only` are stubbed, see `next-mocks.ts`), so Directus enforces its real access policies. Extra users, memberships and pages are created as the local admin and deleted again when each file finishes (`Fixtures` in `harness.ts`); the seed data is never changed. Pages get a free edition year per run, so the suite can be re-run without `pnpm directus:reset`.
 
 ### Changing the Directus schema
 
