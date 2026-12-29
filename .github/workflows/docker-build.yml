@@ -19,6 +19,15 @@ permissions:
   contents: read
   packages: write
 
+# One run per branch at a time. Parallel deploys race on the same containers on
+# the VPS, and an older build that finishes last would overwrite the `:staging`
+# or `:latest` tag. A push waits for the running one and is never cancelled
+# half-way through a deploy; of the waiting runs, GitHub keeps only the newest.
+# On PRs nothing is deployed, so a new commit cancels the outdated build.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
