@@ -30,6 +30,11 @@ export type ReviewPanelProps = {
    * and to explain self-approval, never to decide what is allowed.
    */
   currentUserId: string;
+  /**
+   * Why the actions are unavailable right now, e.g. unsaved edits: they apply
+   * to the saved page, not to what is on screen. Disables the buttons.
+   */
+  blockedReason?: string;
   /** Called with the page the API returns after a successful action. */
   onPageChange?: (page: PageDetail) => void;
 };
@@ -42,9 +47,11 @@ export type ReviewPanelProps = {
 export function ReviewPanel({
   page,
   currentUserId,
+  blockedReason,
   onPageChange,
 }: ReviewPanelProps) {
   const headingId = useId();
+  const blockedId = useId();
   const { mutate, isPending } = useReviewActions(page.id);
   const refreshPages = useRefreshPages();
 
@@ -169,19 +176,33 @@ export function ReviewPanel({
       ) : null}
 
       {actions.length > 0 ? (
-        <div className='flex flex-wrap gap-2'>
-          {actions.map((action) => (
-            <Button
-              key={action}
-              type='button'
-              size='sm'
-              variant={REVIEW_ACTION_CONFIG[action].variant}
-              disabled={isPending}
-              onClick={() => openDialog(action)}
+        <div className='space-y-2'>
+          <div className='flex flex-wrap gap-2'>
+            {actions.map((action) => (
+              <Button
+                key={action}
+                type='button'
+                size='sm'
+                variant={REVIEW_ACTION_CONFIG[action].variant}
+                disabled={isPending || blockedReason !== undefined}
+                aria-describedby={blockedReason ? blockedId : undefined}
+                onClick={() => openDialog(action)}
+              >
+                {REVIEW_ACTION_CONFIG[action].label}
+              </Button>
+            ))}
+          </div>
+          {blockedReason ? (
+            <Typography
+              as='p'
+              id={blockedId}
+              font='satoshi'
+              variant='c1'
+              className='text-muted-foreground'
             >
-              {REVIEW_ACTION_CONFIG[action].label}
-            </Button>
-          ))}
+              {blockedReason}
+            </Typography>
+          ) : null}
         </div>
       ) : notice ? null : (
         <Typography

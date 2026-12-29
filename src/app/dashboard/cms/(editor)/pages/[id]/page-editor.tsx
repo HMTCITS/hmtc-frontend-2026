@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
-  Eye,
   Plus,
   RefreshCw,
   Save,
@@ -20,6 +19,7 @@ import Typography from '@/components/Typography';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import type { PageDetail, SessionUser } from '@/lib/cms/dto';
 import type { InvalidBlock } from '@/lib/cms/errors';
 import { CmsClientError, cmsFetch, cmsQuery } from '@/lib/cms-client';
 import {
@@ -36,7 +36,10 @@ import { cmsKeys } from '@/lib/query-keys';
 
 import { BLOCK_FORMS } from '../../../_components/blocks';
 import { PageStatusBadge } from '../../../_components/page-status-badge';
+import { PreviewPanel } from './_components/preview';
+import { ReviewPanel } from './_components/review';
 import { formatReviewTime } from './_components/review/review-timeline';
+import { RevisionsPanel } from './_components/revisions';
 
 function BlockEditor({
   block,
@@ -61,7 +64,20 @@ function blockTypeLabel(type: BlockType): string {
   return BLOCK_META[type].label;
 }
 
-export function PageEditor({ id }: { id: string }) {
+export type PageEditorProps = {
+  id: string;
+  /** From `requireEditorSession()`. Labels and hides only; the server decides. */
+  currentUserId: string;
+  isAdmin: boolean;
+  memberships: SessionUser['memberships'];
+};
+
+export function PageEditor({
+  id,
+  currentUserId,
+  isAdmin,
+  memberships,
+}: PageEditorProps) {
   const queryClient = useQueryClient();
   // Scoped to `pageDetail(id)`, the key that saves and the panels invalidate.
   const detailOptions = cmsQuery('getPage', cmsKeys.pageDetail(id), {
@@ -82,8 +98,6 @@ export function PageEditor({ id }: { id: string }) {
   const [saveInvalidBlocks, setSaveInvalidBlocks] = useState<InvalidBlock[]>(
     [],
   );
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!page || isDirty) return;
@@ -95,23 +109,6 @@ export function PageEditor({ id }: { id: string }) {
     setBlocks(parsed);
     setExpectedUpdatedAt(page.updatedAt);
   }, [page, isDirty]);
-
-  const previewMutation = useMutation({
-    mutationFn: () =>
-      cmsFetch('createPreviewGrant', { params: { id }, body: {} }),
-    onSuccess: ({ url }) => {
-      setPreviewUrl(url);
-      setPreviewError(null);
-    },
-    onError: (error) => {
-      setPreviewError(
-        error instanceof Error
-          ? error.message
-          : 'Gagal membuat tautan pratinjau.',
-      );
-      setPreviewUrl(null);
-    },
-  });
 
   const saveMutation = useMutation({
     mutationFn: ({
@@ -150,6 +147,19 @@ export function PageEditor({ id }: { id: string }) {
       );
     },
   });
+
+  /**
+   * Take over the page returned by a review action or a restore. The panels
+   * work on the saved page, so this replaces what is on screen; the restore
+   * dialog warns about unsaved edits first.
+   */
+  function showPage(next: PageDetail) {
+    queryClient.setQueryData(detailOptions.queryKey, { page: next });
+    setIsDirty(false);
+    setStaleWrite(false);
+    setSaveMessage(null);
+    setSaveInvalidBlocks([]);
+  }
 
   async function reloadLatest() {
     setIsDirty(false);
@@ -229,7 +239,22 @@ export function PageEditor({ id }: { id: string }) {
     isDirty &&
     expectedUpdatedAt !== null &&
     !saveMutation.isPending;
-  const canCreatePreview = page.allowedActions.includes('create_preview');
+  const canRevokeOthers =
+    isAdmin ||
+    memberships.some(
+      ({ departmentId, role }) =>
+        departmentId === page.departmentId && role === 'publisher',
+    );
+  // Submitting, publishing and previewing use the saved page. Submitting also
+  // locks the form, which would strand unsaved edits.
+  const unsavedReason = saveMutation.isPending
+    ? 'Tunggu sampai perubahan selesai disimpan.'
+    : isDirty
+      ? 'Simpan perubahan terlebih dahulu.'
+      : undefined;
+  const previewBlockedReason =
+    unsavedReason ??
+    (hasUnreadableBlocks ? 'Halaman punya block yang tidak valid.' : undefined);
 
   return (
     <div className='space-y-6'>
@@ -375,240 +400,204 @@ export function PageEditor({ id }: { id: string }) {
         </Typography>
       ) : null}
 
-      <div className='space-y-2'>
-        <Label htmlFor='page-title'>Judul halaman</Label>
-        <Input
-          id='page-title'
-          value={title}
-          maxLength={255}
-          required
-          disabled={locked}
-          aria-invalid={title.trim() === '' ? true : undefined}
-          aria-describedby={
-            title.trim() === '' ? 'page-title-error' : undefined
-          }
-          onChange={(event) => {
-            setTitle(event.target.value);
-            markEdited();
-          }}
-        />
-        {title.trim() === '' ? (
-          <Typography
-            as='p'
-            id='page-title-error'
-            font='satoshi'
-            variant='c1'
-            className='text-destructive'
-          >
-            Judul halaman wajib diisi.
-          </Typography>
-        ) : null}
-      </div>
-
-      <section aria-labelledby='blocks-heading' className='space-y-4'>
-        <div className='flex flex-wrap items-center justify-between gap-3'>
-          <Typography
-            as='h2'
-            id='blocks-heading'
-            font='satoshi'
-            weight='medium'
-            variant='h3'
-            className='text-foreground'
-          >
-            Susunan block
-          </Typography>
-          <div className='flex flex-wrap gap-2'>
-            {BLOCK_TYPES.map((type) => {
-              const isSingletonPresent =
-                BLOCK_META[type].singleton &&
-                blocks.some((block) => block.type === type);
-              return (
-                <Button
-                  key={type}
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  disabled={
-                    locked ||
-                    isSingletonPresent ||
-                    blocks.length >= BLOCK_LIMITS.blocksPerPage
-                  }
-                  onClick={() => addBlock(type)}
-                >
-                  <Plus aria-hidden='true' />
-                  Tambah {blockTypeLabel(type)}
-                </Button>
-              );
-            })}
-          </div>
-        </div>
-
-        {blocks.length === 0 ? (
-          <div className='rounded-md border border-dashed border-border p-6'>
-            <Typography
-              as='p'
-              font='satoshi'
-              variant='b4'
-              className='text-muted-foreground'
-            >
-              Belum ada block yang dapat diedit.
-            </Typography>
-          </div>
-        ) : null}
-
-        <ol className='space-y-4'>
-          {blocks.map((block, index) => (
-            <li
-              key={block.id}
-              className='rounded-lg border border-border bg-card p-4 sm:p-5'
-            >
-              <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
-                <Typography
-                  as='h3'
-                  font='satoshi'
-                  weight='medium'
-                  variant='s3'
-                  className='text-foreground'
-                >
-                  {index + 1}. {blockTypeLabel(block.type)}
-                </Typography>
-                <div className='flex gap-2'>
-                  <Button
-                    type='button'
-                    size='icon'
-                    variant='outline'
-                    aria-label={`Pindahkan ${blockTypeLabel(block.type)} ke atas`}
-                    disabled={locked || index === 0}
-                    onClick={() => reorderBlock(index, index - 1)}
-                  >
-                    <ArrowUp aria-hidden='true' />
-                  </Button>
-                  <Button
-                    type='button'
-                    size='icon'
-                    variant='outline'
-                    aria-label={`Pindahkan ${blockTypeLabel(block.type)} ke bawah`}
-                    disabled={locked || index === blocks.length - 1}
-                    onClick={() => reorderBlock(index, index + 1)}
-                  >
-                    <ArrowDown aria-hidden='true' />
-                  </Button>
-                  <Button
-                    type='button'
-                    size='icon'
-                    variant='outline'
-                    aria-label={`Hapus ${blockTypeLabel(block.type)}`}
-                    disabled={locked || blocks.length <= 1}
-                    onClick={() => removeBlock(index)}
-                  >
-                    <Trash2 aria-hidden='true' />
-                  </Button>
-                </div>
-              </div>
-              <BlockEditor
-                block={block}
-                disabled={locked}
-                onChange={(next) => updateBlock(index, next)}
-              />
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <footer className='space-y-3 border-t border-border pt-4'>
-        <div className='flex flex-wrap items-center justify-between gap-3'>
-          <Typography
-            as='p'
-            font='satoshi'
-            variant='c1'
-            className='text-muted-foreground'
-          >
-            {isDirty
-              ? 'Ada perubahan yang belum disimpan.'
-              : `Terakhir diubah: ${formatReviewTime(page.updatedAt)}`}
-          </Typography>
-          <div className='flex flex-wrap gap-2'>
-            {canCreatePreview ? (
-              <Button
-                type='button'
-                variant='outline'
-                disabled={
-                  isDirty || hasUnreadableBlocks || previewMutation.isPending
-                }
-                onClick={() => {
-                  setPreviewUrl(null);
-                  setPreviewError(null);
-                  previewMutation.mutate();
-                }}
-              >
-                <Eye aria-hidden='true' />
-                {previewMutation.isPending
-                  ? 'Menyiapkan pratinjau…'
-                  : 'Buat pratinjau'}
-              </Button>
-            ) : null}
-            <Button
-              type='button'
-              disabled={!canSave}
-              onClick={() => {
-                if (!expectedUpdatedAt) return;
-                setSaveMessage(null);
-                saveMutation.mutate({
-                  body: { expectedUpdatedAt, title: title.trim(), blocks },
-                  editCountAtSave: editCount.current,
-                });
+      <div className='grid items-start gap-6 xl:grid-cols-3'>
+        <div className='min-w-0 space-y-6 xl:col-span-2'>
+          <div className='space-y-2'>
+            <Label htmlFor='page-title'>Judul halaman</Label>
+            <Input
+              id='page-title'
+              value={title}
+              maxLength={255}
+              required
+              disabled={locked}
+              aria-invalid={title.trim() === '' ? true : undefined}
+              aria-describedby={
+                title.trim() === '' ? 'page-title-error' : undefined
+              }
+              onChange={(event) => {
+                setTitle(event.target.value);
+                markEdited();
               }}
-            >
-              <Save aria-hidden='true' />
-              {saveMutation.isPending ? 'Menyimpan…' : 'Simpan perubahan'}
-            </Button>
+            />
+            {title.trim() === '' ? (
+              <Typography
+                as='p'
+                id='page-title-error'
+                font='satoshi'
+                variant='c1'
+                className='text-destructive'
+              >
+                Judul halaman wajib diisi.
+              </Typography>
+            ) : null}
           </div>
+
+          <section aria-labelledby='blocks-heading' className='space-y-4'>
+            <div className='flex flex-wrap items-center justify-between gap-3'>
+              <Typography
+                as='h2'
+                id='blocks-heading'
+                font='satoshi'
+                weight='medium'
+                variant='h3'
+                className='text-foreground'
+              >
+                Susunan block
+              </Typography>
+              <div className='flex flex-wrap gap-2'>
+                {BLOCK_TYPES.map((type) => {
+                  const isSingletonPresent =
+                    BLOCK_META[type].singleton &&
+                    blocks.some((block) => block.type === type);
+                  return (
+                    <Button
+                      key={type}
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      disabled={
+                        locked ||
+                        isSingletonPresent ||
+                        blocks.length >= BLOCK_LIMITS.blocksPerPage
+                      }
+                      onClick={() => addBlock(type)}
+                    >
+                      <Plus aria-hidden='true' />
+                      Tambah {blockTypeLabel(type)}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {blocks.length === 0 ? (
+              <div className='rounded-md border border-dashed border-border p-6'>
+                <Typography
+                  as='p'
+                  font='satoshi'
+                  variant='b4'
+                  className='text-muted-foreground'
+                >
+                  Belum ada block yang dapat diedit.
+                </Typography>
+              </div>
+            ) : null}
+
+            <ol className='space-y-4'>
+              {blocks.map((block, index) => (
+                <li
+                  key={block.id}
+                  className='rounded-lg border border-border bg-card p-4 sm:p-5'
+                >
+                  <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+                    <Typography
+                      as='h3'
+                      font='satoshi'
+                      weight='medium'
+                      variant='s3'
+                      className='text-foreground'
+                    >
+                      {index + 1}. {blockTypeLabel(block.type)}
+                    </Typography>
+                    <div className='flex gap-2'>
+                      <Button
+                        type='button'
+                        size='icon'
+                        variant='outline'
+                        aria-label={`Pindahkan ${blockTypeLabel(block.type)} ke atas`}
+                        disabled={locked || index === 0}
+                        onClick={() => reorderBlock(index, index - 1)}
+                      >
+                        <ArrowUp aria-hidden='true' />
+                      </Button>
+                      <Button
+                        type='button'
+                        size='icon'
+                        variant='outline'
+                        aria-label={`Pindahkan ${blockTypeLabel(block.type)} ke bawah`}
+                        disabled={locked || index === blocks.length - 1}
+                        onClick={() => reorderBlock(index, index + 1)}
+                      >
+                        <ArrowDown aria-hidden='true' />
+                      </Button>
+                      <Button
+                        type='button'
+                        size='icon'
+                        variant='outline'
+                        aria-label={`Hapus ${blockTypeLabel(block.type)}`}
+                        disabled={locked || blocks.length <= 1}
+                        onClick={() => removeBlock(index)}
+                      >
+                        <Trash2 aria-hidden='true' />
+                      </Button>
+                    </div>
+                  </div>
+                  <BlockEditor
+                    block={block}
+                    disabled={locked}
+                    onChange={(next) => updateBlock(index, next)}
+                  />
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <footer className='space-y-3 border-t border-border pt-4'>
+            <div className='flex flex-wrap items-center justify-between gap-3'>
+              <Typography
+                as='p'
+                font='satoshi'
+                variant='c1'
+                className='text-muted-foreground'
+              >
+                {isDirty
+                  ? 'Ada perubahan yang belum disimpan.'
+                  : `Terakhir diubah: ${formatReviewTime(page.updatedAt)}`}
+              </Typography>
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  type='button'
+                  disabled={!canSave}
+                  onClick={() => {
+                    if (!expectedUpdatedAt) return;
+                    setSaveMessage(null);
+                    saveMutation.mutate({
+                      body: { expectedUpdatedAt, title: title.trim(), blocks },
+                      editCountAtSave: editCount.current,
+                    });
+                  }}
+                >
+                  <Save aria-hidden='true' />
+                  {saveMutation.isPending ? 'Menyimpan…' : 'Simpan perubahan'}
+                </Button>
+              </div>
+            </div>
+          </footer>
         </div>
-        {canCreatePreview && isDirty ? (
-          <Typography
-            as='p'
-            font='satoshi'
-            variant='c1'
-            className='text-muted-foreground'
-          >
-            Simpan perubahan terlebih dahulu sebelum membuat pratinjau.
-          </Typography>
-        ) : null}
-        {previewError ? (
-          <Typography
-            as='p'
-            role='alert'
-            font='satoshi'
-            variant='b4'
-            className='text-destructive'
-          >
-            {previewError}
-          </Typography>
-        ) : null}
-        {previewUrl ? (
-          <div
-            role='status'
-            className='flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted p-3'
-          >
-            <Typography
-              as='p'
-              font='satoshi'
-              variant='b4'
-              className='text-foreground'
-            >
-              Tautan pratinjau siap dan berlaku sesuai masa grant.
-            </Typography>
-            <a
-              href={previewUrl}
-              target='_blank'
-              rel='noopener noreferrer'
-              className='text-sm font-medium text-primary underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-            >
-              Buka pratinjau di tab baru
-            </a>
-          </div>
-        ) : null}
-      </footer>
+
+        <aside
+          aria-label='Review, preview, dan revisi'
+          className='min-w-0 space-y-6'
+        >
+          <ReviewPanel
+            page={page}
+            currentUserId={currentUserId}
+            blockedReason={unsavedReason}
+            onPageChange={showPage}
+          />
+          <PreviewPanel
+            page={page}
+            currentUserId={currentUserId}
+            canRevokeOthers={canRevokeOthers}
+            blockedReason={previewBlockedReason}
+          />
+          <RevisionsPanel
+            page={page}
+            currentUserId={currentUserId}
+            onPageChange={showPage}
+          />
+        </aside>
+      </div>
     </div>
   );
 }

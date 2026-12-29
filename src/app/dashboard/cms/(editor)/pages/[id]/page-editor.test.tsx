@@ -17,9 +17,11 @@ import {
   parseBlocksForRead,
 } from '@/lib/directus/blocks';
 
-import { PageEditor } from './page-editor';
+import { PageEditor, type PageEditorProps } from './page-editor';
 
 let mockPageDetail: PageDetail;
+/** Rows of the panels' lists, by endpoint. */
+let mockItems: Record<string, unknown[]>;
 let mockGetPage: () => Promise<{ page: PageDetail }>;
 
 jest.mock('../../../../../../lib/cms-client', () => {
@@ -31,7 +33,10 @@ jest.mock('../../../../../../lib/cms-client', () => {
     // The real query key, so cache writes and invalidation are tested too.
     cmsQuery: (...args: unknown[]) => ({
       ...actual.cmsQuery(...args),
-      queryFn: () => mockGetPage(),
+      queryFn: () =>
+        args[0] === 'getPage'
+          ? mockGetPage()
+          : Promise.resolve({ items: mockItems[String(args[0])] ?? [] }),
     }),
   };
 });
@@ -50,6 +55,8 @@ jest.mock(
 
 const mockedCmsFetch = jest.mocked(cmsFetch);
 const PAGE_ID = '5f0a2f52-9c6e-4c31-9d47-1a2b3c4d5e01';
+const ME = '11111111-1111-4111-8111-111111111111';
+const OTHER = '22222222-2222-4222-8222-222222222222';
 const UPDATED_AT = '2026-11-10T07:20:00.000Z';
 
 function pageDetail(overrides: Partial<PageDetail> = {}): PageDetail {
@@ -82,7 +89,7 @@ function pageDetail(overrides: Partial<PageDetail> = {}): PageDetail {
   };
 }
 
-function renderEditor() {
+function renderEditor(props: Partial<PageEditorProps> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -93,11 +100,21 @@ function renderEditor() {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
 
-  return render(<PageEditor id={PAGE_ID} />, { wrapper });
+  return render(
+    <PageEditor
+      id={PAGE_ID}
+      currentUserId={ME}
+      isAdmin={false}
+      memberships={[]}
+      {...props}
+    />,
+    { wrapper },
+  );
 }
 
 beforeEach(() => {
   mockPageDetail = pageDetail();
+  mockItems = {};
   mockGetPage = () => Promise.resolve({ page: mockPageDetail });
   mockedCmsFetch.mockReset();
 });
@@ -355,4 +372,135 @@ describe('PageEditor', () => {
       ),
     );
   });
+
+  it('blocks submitting and previewing until edits are saved', async () => {
+    mockPageDetail = pageDetail({
+      allowedActions: ['edit', 'submit', 'create_preview'],
+    });
+    mockedCmsFetch.mockResolvedValue({ page: mockPageDetail } as never);
+    renderEditor();
+    const heroField = await screen.findByLabelText('Judul');
+    const submit = () => screen.getByRole('button', { name: 'Ajukan review' });
+    const preview = () =>
+      screen.getByRole('button', { name: 'Buat link preview' });
+    expect(submit()).toBeEnabled();
+    expect(preview()).toBeEnabled();
+
+    fireEvent.change(heroField, { target: { value: 'Belum disimpan' } });
+    expect(submit()).toBeDisabled();
+    expect(submit()).toHaveAccessibleDescription(/simpan perubahan/i);
+    expect(preview()).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+    await screen.findByText('Perubahan berhasil disimpan.');
+    expect(submit()).toBeEnabled();
+    expect(preview()).toBeEnabled();
+  });
+
+  it('locks the form once the page is submitted for review', async () => {
+    mockPageDetail = pageDetail({ allowedActions: ['edit', 'submit'] });
+    const submitted = pageDetail({
+      status: 'in_review',
+      allowedActions: [],
+      lastSubmission: { actorId: ME, at: UPDATED_AT },
+    });
+    mockedCmsFetch.mockImplementation((() => {
+      mockPageDetail = submitted;
+      return Promise.resolve({ page: submitted });
+    }) as never);
+    renderEditor();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Ajukan review' }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Ajukan' }));
+
+    expect(
+      await screen.findByText(/sedang dalam review dan hanya dapat dibaca/i),
+    ).toBeInTheDocument();
+    expect(mockedCmsFetch).toHaveBeenCalledWith(
+      'submitPage',
+      expect.objectContaining({
+        body: expect.objectContaining({ expectedUpdatedAt: UPDATED_AT }),
+      }),
+    );
+    expect(screen.getByLabelText('Judul')).toBeDisabled();
+  });
+
+  it('shows the restored content in place of unsaved edits', async () => {
+    mockPageDetail = pageDetail({ allowedActions: ['edit', 'restore'] });
+    mockItems.listRevisions = [
+      {
+        id: OTHER,
+        revisionNumber: 1,
+        title: 'Bluecamp lama',
+        authorId: ME,
+        authorName: 'Saya',
+        changeNote: null,
+        createdAt: UPDATED_AT,
+        isPublished: false,
+      },
+    ];
+    const [hero, richText] = mockPageDetail.blocks as Block[];
+    const restored = pageDetail({
+      title: 'Bluecamp lama',
+      updatedAt: '2026-11-10T09:00:00.000Z',
+      allowedActions: ['edit', 'restore'],
+      blocks: [
+        { ...hero, props: { ...hero.props, title: 'Isi revisi' } },
+        richText,
+      ],
+    });
+    mockedCmsFetch.mockImplementation((() => {
+      mockPageDetail = restored;
+      return Promise.resolve({ page: restored });
+    }) as never);
+    renderEditor();
+    fireEvent.change(await screen.findByLabelText('Judul'), {
+      target: { value: 'Belum disimpan' },
+    });
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Pulihkan revisi #1' }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Pulihkan' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Judul')).toHaveValue('Isi revisi'),
+    );
+    expect(screen.getByLabelText('Judul halaman')).toHaveValue('Bluecamp lama');
+    expect(
+      screen.queryByText('Ada perubahan yang belum disimpan.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['a publisher of the department', 'publisher', true],
+    ['an editor of the department', 'editor', false],
+  ] as const)(
+    'offers revoke on links of others to %s: %#',
+    async (_who, role, offered) => {
+      mockItems.listPreviewGrants = [
+        {
+          id: OTHER,
+          pageId: PAGE_ID,
+          revisionId: OTHER,
+          createdById: OTHER,
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          revokedAt: null,
+        },
+      ];
+      renderEditor({
+        memberships: [
+          { departmentId: mockPageDetail.departmentId, role },
+        ] as PageEditorProps['memberships'],
+      });
+
+      expect(await screen.findByText('Aktif')).toBeInTheDocument();
+      expect(screen.queryAllByRole('button', { name: /^Cabut/ })).toHaveLength(
+        offered ? 1 : 0,
+      );
+    },
+  );
 });
