@@ -14,7 +14,6 @@ import { HeroBlockForm } from './hero-block-form';
 import { RichTextBlockForm } from './rich-text-block-form';
 import { SeminarDosenBlockForm } from './seminar-dosen-block-form';
 
-export { DEFAULT_MOCK_ASSET, MOCK_ASSETS } from './asset-picker';
 export type { BlockFormProps } from './block-form-utils';
 export {
   AgendaBlockForm,

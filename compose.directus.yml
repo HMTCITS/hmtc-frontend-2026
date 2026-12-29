@@ -33,6 +33,9 @@ services:
       - '127.0.0.1:8055:8055'
     environment:
       SECRET: local-development-only-not-a-secret
+      # Local-only key to exercise the same allow-listed Flow $env path.
+      CMS_REVALIDATE_SECRET: local-cms-revalidate-only-not-a-secret
+      FLOWS_ENV_ALLOW_LIST: CMS_REVALIDATE_SECRET
       PUBLIC_URL: http://localhost:8055
       DB_CLIENT: pg
       DB_HOST: directus_postgres
