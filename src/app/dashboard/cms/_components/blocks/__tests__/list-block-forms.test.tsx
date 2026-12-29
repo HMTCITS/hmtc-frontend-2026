@@ -20,6 +20,7 @@ import { type ComponentType, type ReactNode, useState } from 'react';
 
 import {
   BLOCK_LIMITS,
+  BLOCK_TYPES,
   type BlockOf,
   type BlockType,
   createBlock,
@@ -155,17 +156,7 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name });
 
 describe('BLOCK_FORMS', () => {
   it('has a form for every block type', () => {
-    expect(Object.keys(BLOCK_FORMS).sort()).toEqual(
-      [
-        'agenda',
-        'cta',
-        'divider',
-        'eventDetails',
-        'gallery',
-        'hero',
-        'richText',
-      ].sort(),
-    );
+    expect(Object.keys(BLOCK_FORMS).sort()).toEqual([...BLOCK_TYPES].sort());
   });
 });
 

@@ -12,6 +12,7 @@ import { EventDetailsBlockForm } from './event-details-block-form';
 import { GalleryBlockForm } from './gallery-block-form';
 import { HeroBlockForm } from './hero-block-form';
 import { RichTextBlockForm } from './rich-text-block-form';
+import { SeminarDosenBlockForm } from './seminar-dosen-block-form';
 
 export type { BlockFormProps } from './block-form-utils';
 export {
@@ -22,6 +23,7 @@ export {
   GalleryBlockForm,
   HeroBlockForm,
   RichTextBlockForm,
+  SeminarDosenBlockForm,
 };
 
 /**
@@ -38,4 +40,5 @@ export const BLOCK_FORMS: {
   gallery: GalleryBlockForm,
   cta: CtaBlockForm,
   divider: DividerBlockForm,
+  seminarDosen: SeminarDosenBlockForm,
 };

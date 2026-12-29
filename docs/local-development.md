@@ -68,7 +68,7 @@ The reader's static token is `local-nextjs-reader-token`. It is a local-only val
 
 #### Starter templates (`directus/seed/40-templates.sql`)
 
-Two published, global templates that any department can create a page from. On a fresh setup their ids are `1` and `2`; look them up in Studio otherwise.
+Two published, global templates that any department can create a page from. On a fresh setup their ids are `1` and `2`; look them up in Studio otherwise. Local setup also seeds a published Seminar Dosen 2026 page so `/research-and-technology/seminar-dosen/2026` can be previewed through the migrated public route.
 
 | Template slug | Blocks                          |
 | ------------- | ------------------------------- |

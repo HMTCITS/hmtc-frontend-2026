@@ -86,6 +86,7 @@ const nextConfig = {
 
   images: {
     dangerouslyAllowSVG: true,
+    qualities: [75, 80],
     formats: ['image/avif', 'image/webp'],
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
     remotePatterns: [
@@ -100,6 +101,16 @@ const nextConfig = {
         hostname: 'directus.hmtc-its.com',
         pathname: '/assets/**',
       },
+      ...(process.env.NODE_ENV === 'development'
+        ? [
+            {
+              protocol: 'http',
+              hostname: 'localhost',
+              port: '8055',
+              pathname: '/assets/**',
+            },
+          ]
+        : []),
     ],
   },
 };
