@@ -43,12 +43,14 @@ export function ItemListEditor<T>({
   error,
   addLabel = 'Tambah item',
   emptyLabel = 'Belum ada item.',
+  addControl,
 }: {
   label: string;
   description?: string;
   items: readonly T[];
   onChange: (items: T[]) => void;
-  createItem: () => T;
+  /** Builds the row added by the default add button. */
+  createItem?: () => T;
   renderFields: (item: T, index: number) => ReactNode;
   /** Human label per item, used inside the aria-labels of row controls. */
   itemAriaLabel: (item: T, index: number) => string;
@@ -57,6 +59,11 @@ export function ItemListEditor<T>({
   error?: string;
   addLabel?: string;
   emptyLabel?: string;
+  /**
+   * Replaces the default add button, for a list whose rows are not created
+   * empty, e.g. gallery images that exist only once their file is uploaded.
+   */
+  addControl?: ReactNode;
 }) {
   const atMax = max !== undefined && items.length >= max;
 
@@ -158,16 +165,19 @@ export function ItemListEditor<T>({
 
       <FieldError>{error}</FieldError>
 
-      <Button
-        type='button'
-        variant='outline'
-        size='sm'
-        disabled={atMax}
-        onClick={() => onChange([...items, createItem()])}
-      >
-        <Plus aria-hidden='true' />
-        {addLabel}
-      </Button>
+      {addControl ??
+        (createItem ? (
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={atMax}
+            onClick={() => onChange([...items, createItem()])}
+          >
+            <Plus aria-hidden='true' />
+            {addLabel}
+          </Button>
+        ) : null)}
     </section>
   );
 }
