@@ -2,7 +2,7 @@
 
 import { ArrowRight, CalendarDays, FilePlus2, Layers3, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { type FormEvent,useState } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import Typography from '@/components/Typography';
 import { Button } from '@/components/ui/button';
@@ -105,7 +105,12 @@ export function CreatePage() {
                 >
                   Buat halaman baru
                 </Typography>
-                <Typography as='p' font='satoshi' variant='b4' className='text-muted-foreground'>
+                <Typography
+                  as='p'
+                  font='satoshi'
+                  variant='b4'
+                  className='text-muted-foreground'
+                >
                   Draft akan dibuat untuk satu proker dan tahun edisi.
                 </Typography>
               </div>
@@ -132,20 +137,41 @@ export function CreatePage() {
 
           <div className='space-y-5 p-5 sm:p-6'>
             {prokersQuery.isPending ? (
-              <div role='status' className='rounded-md border border-border bg-muted/30 p-4'>
-                <Typography as='p' font='satoshi' variant='b4' className='text-muted-foreground'>
+              <div
+                role='status'
+                className='rounded-md border border-border bg-muted/30 p-4'
+              >
+                <Typography
+                  as='p'
+                  font='satoshi'
+                  variant='b4'
+                  className='text-muted-foreground'
+                >
                   Memuat daftar proker…
                 </Typography>
               </div>
             ) : prokersQuery.error ? (
-              <div role='alert' className='rounded-md border border-destructive/30 bg-destructive/5 p-4'>
-                <Typography as='p' font='satoshi' variant='b4' className='text-destructive'>
+              <div
+                role='alert'
+                className='rounded-md border border-destructive/30 bg-destructive/5 p-4'
+              >
+                <Typography
+                  as='p'
+                  font='satoshi'
+                  variant='b4'
+                  className='text-destructive'
+                >
                   Gagal memuat proker. Muat ulang halaman dan coba lagi.
                 </Typography>
               </div>
             ) : prokers.length === 0 ? (
               <div className='rounded-md border border-dashed border-border p-5 text-center'>
-                <Typography as='p' font='satoshi' variant='b4' className='text-muted-foreground'>
+                <Typography
+                  as='p'
+                  font='satoshi'
+                  variant='b4'
+                  className='text-muted-foreground'
+                >
                   Tidak ada proker yang dapat dipilih untuk akun ini.
                 </Typography>
               </div>
@@ -153,7 +179,13 @@ export function CreatePage() {
               <>
                 <div className='grid gap-5 sm:grid-cols-2'>
                   <label className='space-y-2 sm:col-span-2'>
-                    <Typography as='span' font='satoshi' weight='medium' variant='b4' className='text-foreground'>
+                    <Typography
+                      as='span'
+                      font='satoshi'
+                      weight='medium'
+                      variant='b4'
+                      className='text-foreground'
+                    >
                       Proker
                     </Typography>
                     <select
@@ -172,7 +204,13 @@ export function CreatePage() {
 
                   <fieldset className='space-y-2 sm:col-span-2'>
                     <legend>
-                      <Typography as='span' font='satoshi' weight='medium' variant='b4' className='text-foreground'>
+                      <Typography
+                        as='span'
+                        font='satoshi'
+                        weight='medium'
+                        variant='b4'
+                        className='text-foreground'
+                      >
                         Jenis halaman
                       </Typography>
                     </legend>
@@ -187,14 +225,27 @@ export function CreatePage() {
                             className={`flex min-h-24 items-start gap-3 rounded-md border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${selected ? 'border-primary bg-accent/60' : 'border-border bg-background hover:bg-muted/50'}`}
                             onClick={() => setPageType(value)}
                           >
-                            <span className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md ${selected ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}>
+                            <span
+                              className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md ${selected ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}
+                            >
                               <Icon aria-hidden='true' className='size-4' />
                             </span>
                             <span className='space-y-1'>
-                              <Typography as='span' font='satoshi' weight='medium' variant='b4' className='block text-foreground'>
+                              <Typography
+                                as='span'
+                                font='satoshi'
+                                weight='medium'
+                                variant='b4'
+                                className='block text-foreground'
+                              >
                                 {label}
                               </Typography>
-                              <Typography as='span' font='satoshi' variant='c1' className='block text-muted-foreground'>
+                              <Typography
+                                as='span'
+                                font='satoshi'
+                                variant='c1'
+                                className='block text-muted-foreground'
+                              >
                                 {description}
                               </Typography>
                             </span>
@@ -205,7 +256,13 @@ export function CreatePage() {
                   </fieldset>
 
                   <label className='space-y-2 sm:col-span-2'>
-                    <Typography as='span' font='satoshi' weight='medium' variant='b4' className='text-foreground'>
+                    <Typography
+                      as='span'
+                      font='satoshi'
+                      weight='medium'
+                      variant='b4'
+                      className='text-foreground'
+                    >
                       Judul halaman
                     </Typography>
                     <Input
@@ -216,13 +273,24 @@ export function CreatePage() {
                       placeholder='Contoh: Bluecamp 2026'
                       className='h-10 bg-background shadow-sm'
                     />
-                    <Typography as='span' font='satoshi' variant='c1' className='block text-muted-foreground'>
+                    <Typography
+                      as='span'
+                      font='satoshi'
+                      variant='c1'
+                      className='block text-muted-foreground'
+                    >
                       Judul dapat disesuaikan lagi di editor.
                     </Typography>
                   </label>
 
                   <label className='space-y-2 sm:max-w-xs'>
-                    <Typography as='span' font='satoshi' weight='medium' variant='b4' className='text-foreground'>
+                    <Typography
+                      as='span'
+                      font='satoshi'
+                      weight='medium'
+                      variant='b4'
+                      className='text-foreground'
+                    >
                       Tahun edisi
                     </Typography>
                     <Input
@@ -230,7 +298,9 @@ export function CreatePage() {
                       min={2000}
                       max={2100}
                       value={editionYear}
-                      onChange={(event) => setEditionYear(Number(event.target.value))}
+                      onChange={(event) =>
+                        setEditionYear(Number(event.target.value))
+                      }
                       required
                       className='h-10 bg-background shadow-sm'
                     />
@@ -238,20 +308,40 @@ export function CreatePage() {
                 </div>
 
                 {message ? (
-                  <div role='alert' className='rounded-md border border-destructive/30 bg-destructive/5 p-3'>
-                    <Typography as='p' font='satoshi' variant='b4' className='text-destructive'>
+                  <div
+                    role='alert'
+                    className='rounded-md border border-destructive/30 bg-destructive/5 p-3'
+                  >
+                    <Typography
+                      as='p'
+                      font='satoshi'
+                      variant='b4'
+                      className='text-destructive'
+                    >
                       {message}
                     </Typography>
                   </div>
                 ) : null}
 
                 <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4'>
-                  <Typography as='p' font='satoshi' variant='c1' className='text-muted-foreground'>
+                  <Typography
+                    as='p'
+                    font='satoshi'
+                    variant='c1'
+                    className='text-muted-foreground'
+                  >
                     Halaman dibuat sebagai draft dan belum dipublikasikan.
                   </Typography>
-                  <Button type='submit' disabled={!selectedProkerId || createPage.isPending}>
-                    {createPage.isPending ? 'Membuat draft…' : 'Buat dan buka editor'}
-                    {!createPage.isPending ? <ArrowRight aria-hidden='true' /> : null}
+                  <Button
+                    type='submit'
+                    disabled={!selectedProkerId || createPage.isPending}
+                  >
+                    {createPage.isPending
+                      ? 'Membuat draft…'
+                      : 'Buat dan buka editor'}
+                    {!createPage.isPending ? (
+                      <ArrowRight aria-hidden='true' />
+                    ) : null}
                   </Button>
                 </div>
               </>
