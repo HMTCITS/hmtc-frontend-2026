@@ -6,8 +6,17 @@
  */
 import 'server-only';
 
-import { BlockList, type BlockRenderContext } from '@/lib/directus/block-renderers';
+import {
+  BlockList,
+  type BlockRenderContext,
+} from '@/lib/directus/block-renderers';
 import { type Block } from '@/lib/directus/blocks';
+
+/** Same default as `directusAssetUrl`, which is client-only. */
+const ASSET_BASE_URL = (
+  process.env.NEXT_PUBLIC_DIRECTUS_ASSET_URL ||
+  'https://directus.hmtc-its.com/assets'
+).replace(/\/+$/, '');
 
 type CmsBlocksProps = {
   blocks: Block[];
@@ -15,13 +24,13 @@ type CmsBlocksProps = {
   assetUrlResolver?: (assetId: string) => string;
 };
 
-export default function CmsBlocks({ blocks, assetUrlResolver }: CmsBlocksProps) {
+export default function CmsBlocks({
+  blocks,
+  assetUrlResolver,
+}: CmsBlocksProps) {
   const resolveAssetUrl =
     assetUrlResolver ??
-    ((assetId: string) => {
-      const baseUrl = process.env.NEXT_PUBLIC_DIRECTUS_ASSET_URL || 'https://directus.hmtc-its.com/assets';
-      return `${baseUrl}/${assetId}`;
-    });
+    ((assetId: string) => `${ASSET_BASE_URL}/${encodeURIComponent(assetId)}`);
 
   const context: BlockRenderContext = {
     resolveAssetUrl,
