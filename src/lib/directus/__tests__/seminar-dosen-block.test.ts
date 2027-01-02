@@ -27,4 +27,19 @@ describe('Seminar Dosen CMS block', () => {
 
     expect(parseBlocksForRead([block]).invalid).toEqual([]);
   });
+
+  it('accepts an allowlisted registration apiEndpoint', () => {
+    const block = blockDefaults.seminarDosen();
+    block.props.content.registration.apiEndpoint = '/api/seminar-dosen-2';
+
+    expect(parseBlocksForWrite([block], 'publish')).toEqual([block]);
+  });
+
+  it('rejects a registration apiEndpoint outside the allowlist', () => {
+    const block = blockDefaults.seminarDosen();
+    (block.props.content.registration as { apiEndpoint?: string }).apiEndpoint =
+      '/api/other';
+
+    expect(() => parseBlocksForWrite([block], 'publish')).toThrow();
+  });
 });

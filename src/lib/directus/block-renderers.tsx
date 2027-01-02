@@ -485,7 +485,7 @@ function SeminarDosenRenderer({
     },
     registration: {
       ...content.registration,
-      apiEndpoint: '/api/seminar-dosen',
+      apiEndpoint: content.registration.apiEndpoint ?? '/api/seminar-dosen',
     },
   };
 
