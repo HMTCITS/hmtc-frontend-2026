@@ -139,6 +139,7 @@ Enumerations, exactly as defined:
 - `divider.spacing`: `sm` | `md` | `lg`
 - `seminarDosen.topics[].iconKey`: `brainCircuit` | `cog` | `refreshCcw` | `gamepad2` | `glasses` | `bookOpen`
 - `seminarDosen.registration.fields[].type`: `input` | `select`
+- `seminarDosen.registration.apiEndpoint`: `/api/seminar-dosen` | `/api/seminar-dosen-2` | `/api/seminar-dosen-3` | `/api/seminar-dosen-4` (optional, defaults to `/api/seminar-dosen`)
 
 Common fields:
 
@@ -146,7 +147,7 @@ Common fields:
 - `version`: currently the literal `1` for every block type.
 - `props`: a strict object. Unknown keys are an error.
 
-Adding a block starts in the Zod object, `BLOCK_TYPES`, `BLOCK_RENDERERS`, and the dashboard `BLOCK_FORMS` registry. `seminarDosen` is a sanctioned page-specific exception: its registration endpoint is fixed to `/api/seminar-dosen`, and its payload is validated as a strict nested schema. This block counts as the page's single `<h1>` block in place of `hero`.
+Adding a block starts in the Zod object, `BLOCK_TYPES`, `BLOCK_RENDERERS`, and the dashboard `BLOCK_FORMS` registry. `seminarDosen` is a sanctioned page-specific exception: its registration endpoint is restricted to the allowlisted `/api/seminar-dosen*` routes (defaulting to `/api/seminar-dosen`), and its payload is validated as a strict nested schema. This block counts as the page's single `<h1>` block in place of `hero`.
 
 ---
 

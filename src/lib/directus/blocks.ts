@@ -171,6 +171,14 @@ export const dividerBlock = defineBlock('divider', 1, {
   spacing: z.enum(['sm', 'md', 'lg']),
 });
 
+/** Allowlisted NocoDB registration endpoints for Seminar Dosen editions. */
+export const SEMINAR_DOSEN_API_ENDPOINTS = [
+  '/api/seminar-dosen',
+  '/api/seminar-dosen-2',
+  '/api/seminar-dosen-3',
+  '/api/seminar-dosen-4',
+] as const;
+
 /** Bespoke Seminar Dosen page content, including its live registration form. */
 export const seminarDosenBlock = defineBlock('seminarDosen', 1, {
   content: z.strictObject({
@@ -253,6 +261,7 @@ export const seminarDosenBlock = defineBlock('seminarDosen', 1, {
         .min(1)
         .max(12),
       submitLabel: z.string().min(1).max(BLOCK_LIMITS.ctaLabelChars),
+      apiEndpoint: z.enum(SEMINAR_DOSEN_API_ENDPOINTS).optional(),
       successMessage: z.string().max(300).optional(),
       rsvpClosesAt: z.string().datetime({ offset: true }).optional(),
       closedMessage: z.string().max(200).optional(),

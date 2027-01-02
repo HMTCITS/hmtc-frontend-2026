@@ -70,8 +70,10 @@ export function SeminarDosenBlockForm({
         </p>
       ) : null}
       <p className='text-sm text-muted-foreground'>
-        Gunakan UUID aset Directus untuk gambar. Endpoint pendaftaran dikunci ke
-        /api/seminar-dosen.
+        Gunakan UUID aset Directus untuk gambar. Endpoint pendaftaran hanya
+        boleh salah satu dari /api/seminar-dosen, /api/seminar-dosen-2,
+        /api/seminar-dosen-3, atau /api/seminar-dosen-4 (default:
+        /api/seminar-dosen).
       </p>
     </FieldSet>
   );
